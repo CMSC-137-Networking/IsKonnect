@@ -15,7 +15,7 @@ only to the members of the sender's room.
 - [x] Online user list per room (kept up to date on join/leave/disconnect)
 - [x] Chat history (last 50 messages per room, replayed on join)
 - [x] Automated tests and a terminal test client
-- [ ] Graphical user interface
+- [x] Graphical user interface
 ## Requirements
  
 Python 3.9+ and nothing else (standard library only).
@@ -29,6 +29,9 @@ python server.py                      # options: --host 0.0.0.0 --port 5050
 # 2. connect a client (use the server's LAN IP when on another computer)
 python client_cli.py 127.0.0.1 5050
  
+# Or use the graphical client
+python client_gui.py 127.0.0.1 5050
+
 # 3. run the tests
 python -m unittest -v
 ```
@@ -43,7 +46,8 @@ Python / port 5050 through the firewall.
 |---|---|
 | `protocol.py` | Shared rules: message framing, limits, room names, username rules |
 | `server.py` | The chat server |
-| `client_cli.py` | Terminal client for testing (the GUI will follow the same pattern) |
+| `client_cli.py` | Terminal client for testing |
+| `client_gui.py` | Tkinter graphical client |
 | `test_server.py` | Automated tests |
  
 **Framing.** TCP is a byte stream with no message boundaries, so every message
@@ -79,7 +83,7 @@ Chat text: up to 500 characters, at most 10 messages per 5 seconds per user.
 | `joined` `{room, users, history}` | You entered a room; `history` chat frames follow |
 | `chat` `{room, username, text, ts, history?}` | A message (also sent back to the sender; `history:true` when replayed) |
 | `user_joined` / `user_left` `{room, username, users}` | Someone arrived or left; `users` is the full updated list |
-| `rooms` `{rooms:[{name,count}]}` | Reply to `rooms` / `leave` |
+| `rooms` `{rooms:[{name,count}]}` | Reply to `rooms` / `leave`; also updates counts when room membership changes |
 | `error` `{code, message}` | Request refused; the connection stays open except for `bad_frame` / `server_full` |
  
 Error codes: `invalid_username`, `username_taken`, `already_logged_in`, `not_logged_in`,

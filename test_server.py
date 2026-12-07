@@ -1,11 +1,14 @@
 #test_server.py
 # run with:  python -m unittest -v
 
+from __future__ import annotations
+
 import json
 import select
 import socket
 import threading
 import unittest
+from typing import Any, Literal
 
 from unittest.mock import patch
 from protocol import MAX_FRAME_BYTES, ROOMS, encode_frame
@@ -22,7 +25,7 @@ class Peer:
     def send(self, **message):
         self.sock.sendall(encode_frame(message))
 
-    def recv(self, timeout=2.0):
+    def recv(self, timeout: float = 2.0) -> dict[str, Any] | None | Literal["EOF"]:
         """Next message as dict, None on timeout, 'EOF' when the server closed."""
         while b"\n" not in self.buf:
             if not select.select([self.sock], [], [], timeout)[0]:
@@ -34,9 +37,17 @@ class Peer:
         line, self.buf = self.buf.split(b"\n", 1)
         return json.loads(line)
 
-    def expect(self, kind):
-        msg = self.recv()
-        assert isinstance(msg, dict) and msg["type"] == kind, f"wanted {kind}, got {msg}"
+    def recv_message(self, timeout: float = 2.0) -> dict[str, Any]:
+        msg = self.recv(timeout)
+        if not isinstance(msg, dict):
+            raise AssertionError(f"expected a message, got {msg!r}")
+        return msg
+
+    def expect(self, kind: str) -> dict[str, Any]:
+        msg = self.recv_message()
+        while kind != "rooms" and msg["type"] == "rooms":
+            msg = self.recv_message()
+        assert msg["type"] == kind, f"wanted {kind}, got {msg}"
         return msg
 
     def login(self, name):
@@ -78,6 +89,43 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([r["name"] for r in ok["rooms"]], list(ROOMS))
         self.assertTrue(all(r["count"] == 0 for r in ok["rooms"]))
 
+    def test_room_counts_push_to_clients_outside_changed_rooms(self):
+        observer = self.peer("observer", "Book Corner")
+        alice = self.peer("alice", "Gaming Hub")
+        counts = {room["name"]: room["count"] for room in observer.expect("rooms")["rooms"]}
+        self.assertEqual(counts["Gaming Hub"], 1)
+
+        bob = self.peer("bob", "Gaming Hub")
+        alice.expect("user_joined")
+        counts = {room["name"]: room["count"] for room in observer.expect("rooms")["rooms"]}
+        self.assertEqual(counts["Gaming Hub"], 2)
+
+        bob.send(type="leave")
+        bob.expect("rooms")
+        counts = {room["name"]: room["count"] for room in observer.expect("rooms")["rooms"]}
+        self.assertEqual(counts["Gaming Hub"], 1)
+
+    def test_room_switch_refreshes_counts_for_room_members(self):
+        alice = self.peer("alice", "Gaming Hub")
+        bob = self.peer("bob", "Music Lounge")
+        observer = self.peer("observer", "Book Corner")
+        alice.expect("rooms")
+        alice.expect("rooms")
+        bob.expect("rooms")
+        observer.send(type="rooms")
+        observer.expect("rooms")
+
+        bob.send(type="join", room="Gaming Hub")
+        self.assertEqual(bob.expect("joined")["users"], ["alice", "bob"])
+        alice.expect("user_joined")
+        counts = {room["name"]: room["count"] for room in alice.expect("rooms")["rooms"]}
+        self.assertEqual((counts["Gaming Hub"], counts["Music Lounge"]), (2, 0))
+        counts = {room["name"]: room["count"] for room in observer.expect("rooms")["rooms"]}
+        self.assertEqual((counts["Gaming Hub"], counts["Music Lounge"]), (2, 0))
+        bob.send(type="rooms")
+        counts = {room["name"]: room["count"] for room in bob.expect("rooms")["rooms"]}
+        self.assertEqual((counts["Gaming Hub"], counts["Music Lounge"]), (2, 0))
+
     def test_username_rules(self):
         self.peer("alice")
         p = self.peer()
@@ -93,7 +141,8 @@ class ServerTest(unittest.TestCase):
         for _ in range(50):          # wait for server to notice
             p = Peer(self.server.port); self.peers.append(p)
             p.send(type="login", username="alice")
-            if p.recv()["type"] == "login_ok":
+            message = p.recv()
+            if isinstance(message, dict) and message.get("type") == "login_ok":
                 return
             threading.Event().wait(0.05)
         self.fail("username never freed")
@@ -202,7 +251,7 @@ class ServerTest(unittest.TestCase):
         p = self.peer("alice", "Gaming Hub")
         for _ in range(12):
             p.send(type="chat", text="spam")
-        kinds = [p.recv()["type"] for _ in range(12)]
+        kinds = [p.recv_message()["type"] for _ in range(12)]
         self.assertEqual(kinds.count("chat"), 10)
         self.assertEqual(kinds.count("error"), 2)
 
@@ -217,8 +266,7 @@ class ServerTest(unittest.TestCase):
         peers[0].send(type="chat", text="everyone")
         for p in peers:
             while True:
-                m = p.recv()
-                self.assertIsInstance(m, dict)
+                m = p.recv_message()
                 if m["type"] == "chat":
                     self.assertEqual(m["text"], "everyone"); break
 

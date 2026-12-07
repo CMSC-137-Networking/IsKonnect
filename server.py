@@ -240,11 +240,14 @@ class ChatServer:
     def _remove(self, client: Client) -> None:
         with self.lock:
             self.clients.discard(client)
+            affected_room = client.room
             self._leave_room(client)
             if client.username is not None:
                 key = client.username.casefold()
                 if self.users.get(key) is client:
                     del self.users[key]
+            if affected_room is not None:
+                self._broadcast_room_counts(exclude_rooms=(affected_room,))
 
     # ------------------------------------------------------------ handlers
 
@@ -311,6 +314,7 @@ class ChatServer:
             if client.room is room:
                 client.send(error_frame("already_in_room", "You are already in that room"))
                 return
+            previous_room = client.room
             self._leave_room(client)              # switching rooms leaves the old one
             room.members.add(client)
             client.room = room
@@ -324,6 +328,10 @@ class ChatServer:
             self._broadcast(room, {
                 "type": "user_joined", "room": room.name,
                 "username": client.username, "users": users}, exclude=client)
+            if previous_room is None:
+                self._broadcast_room_counts(exclude=client, exclude_rooms=(room,))
+            else:
+                self._broadcast_room_counts(exclude=client)
         log.info("%s joined %s", client.username, room.name)
 
     def _on_leave(self, client: Client) -> None:
@@ -331,7 +339,9 @@ class ChatServer:
             client.send(error_frame("not_in_room", "You are not in a room"))
             return
         with self.lock:
+            room = client.room
             self._leave_room(client)
+            self._broadcast_room_counts(exclude=client, exclude_rooms=(room,))
             client.send(encode_frame({"type": "rooms", "rooms": self._room_counts()}))
 
     def _on_chat(self, client: Client, message: dict[str, Any]) -> None:
@@ -377,6 +387,14 @@ class ChatServer:
         frame = encode_frame(message)             # encode once, send to everyone
         for member in room.members:
             if member is not exclude:
+                member.send(frame)
+
+    def _broadcast_room_counts(self, exclude: Optional[Client] = None,
+                               exclude_rooms: tuple[Room, ...] = ()) -> None:
+        """Push room counts to clients not already receiving affected-room presence."""
+        frame = encode_frame({"type": "rooms", "rooms": self._room_counts()})
+        for member in self.users.values():
+            if member is not exclude and member.room not in exclude_rooms:
                 member.send(frame)
 
 
