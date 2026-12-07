@@ -1,4 +1,4 @@
-"""Tkinter client for the IsKonnect TCP chat server (modern rounded dark theme)."""
+"""Tkinter client for the IsKonnect TCP chat server (3-screen layout, rounded dark theme)."""
 
 from __future__ import annotations
 
@@ -12,34 +12,67 @@ import time
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import messagebox, ttk
+from pathlib import Path
 
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 from protocol import DEFAULT_PORT, ROOMS, ProtocolError, encode_frame, read_frame
 
 # ---------------------------------------------------------------- theme ----
 # Palette: Lavender #A587FF, Sage green #B8CDB5, Cream #FFF4E6, Dark plum gray #554C63
-WIN_BG = "#241A34"        # window (dark plum gray)
+WIN_BG = "#121212"        # window (dark plum gray)
 CARD = "#50354d"          # panels
-INPUT_BG = "#241936"      # inputs, lists, chat area
+INPUT_BG = "#16111D"      # inputs, lists, chat area
+CHAT_PANEL_BG = "#251522"
 BORDER = "#7b68b8"
 TEXT = "#FFF4E6"          # cream
 MUTED = "#EFFFED"         # sage green
-ACCENT = "#C9A45C"     # lavender
-ACCENT_HOVER = "#B79FFF"
-ACCENT_DOWN = "#8F6CF0"
+ACCENT = "#FFCF70"     # lavender
+ACCENT_HOVER = "#785DC8"
+ACCENT_DOWN = "#BD76FF"
 ACCENT_TEXT = "#2f2a3a"   # text on lavender buttons / selections
 GREEN = "#76C77C"
-GREEN_HOVER = "#90D893"
+GREEN_HOVER = "#4FA952"
 GREEN_DOWN = "#5DAF67"
 GREEN_TEXT = "#1F2B22"
 JOINED_ROOM_BG = "#C9A45C"
 JOINED_ROOM_FG = WIN_BG
-ROOM_SELECTION_BG = "#8F6CF0"
+ROOM_SELECTION_BG = "#D782FF"
+ROOM_BUTTON_VARIANTS = {
+    "purple": (ROOM_SELECTION_BG, ACCENT_HOVER, "#7C61C5", ACCENT_TEXT),
+    "yellow": (ACCENT, "#C39D43", "#C89F4E", ACCENT_TEXT),
+}
 OTHER_MESSAGE_BG = "#784572"
 DISABLED = "#6b6179"
 DIM_TEXT = "#9d94aa"
 HOVER_FILL = "#6d6380"
 DOWN_FILL = "#766c8a"
 FONT = "Helvetica"
+
+ROOM_INFO = {
+    "Gaming Hub": "Video games, esports, gaming news and recommendations.",
+    "Music Lounge": "OPM and international artists, songs, playlists and genres.",
+    "Book Corner": "Novels, books, manga, manhwa, reading tips and reviews.",
+}
+ROOM_IMAGE_FILES = {
+    "Gaming Hub": "gaming.png",
+    "Music Lounge": "music.png",
+    "Book Corner": "book.png",
+}
+ROOM_BUTTON_KINDS = {
+    "Gaming Hub": "green",
+    "Music Lounge": "purple",
+    "Book Corner": "yellow",
+}
+ROOM_TITLE_COLORS = {
+    "Gaming Hub": GREEN,
+    "Music Lounge": ROOM_SELECTION_BG,
+    "Book Corner": ACCENT,
+}
+ROOM_ACCENTS = [GREEN, ACCENT, ROOM_SELECTION_BG]  # card strip colours (from the palette)
+ROOM_CARD = "#3B3B3F"          # dark grey room cards
+ROOM_CARD_BORDER = "#55555A"
+ROOM_CARD_TEXT = "#E2DDDD"
+ROOM_CARD_RADIUS = 24
 
 
 def _rgb(color: str) -> tuple[int, int, int]:
@@ -161,13 +194,18 @@ class RoundedButton(tk.Canvas):
     def _colors(self) -> tuple[str, str, str]:
         bg = self.cget("bg")
         if self._state != "normal":
-            return (DISABLED, DISABLED, DIM_TEXT) if self._kind in ("accent", "green") else (bg, DISABLED, DIM_TEXT)
+            return (DISABLED, DISABLED, DIM_TEXT) if self._kind in (
+                "accent", "green", "purple", "yellow") else (bg, DISABLED, DIM_TEXT)
         if self._kind == "accent":
             fill = ACCENT_DOWN if self._down else ACCENT_HOVER if self._hover else ACCENT
             return fill, fill, ACCENT_TEXT
         if self._kind == "green":
             fill = GREEN_DOWN if self._down else GREEN_HOVER if self._hover else GREEN
             return fill, fill, GREEN_TEXT
+        if self._kind in ROOM_BUTTON_VARIANTS:
+            normal, hover, down, text = ROOM_BUTTON_VARIANTS[self._kind]
+            fill = down if self._down else hover if self._hover else normal
+            return fill, fill, text
         fill = DOWN_FILL if self._down else HOVER_FILL if self._hover else bg
         return fill, ACCENT if self._hover else BORDER, TEXT
 
@@ -179,7 +217,32 @@ class RoundedButton(tk.Canvas):
         self.delete("all")
         round_rect(self, 1, 1, w - 2, h - 2, 10, fill=fill, outline=outline, width=1)
         self.create_text(w / 2, h / 2, text=self._text, fill=text,
-                         font=(FONT, 10, "bold" if self._kind in ("accent", "green") else "normal"))
+                         font=(FONT, 10, "bold" if self._kind in (
+                             "accent", "green", "purple", "yellow") else "normal"))
+
+# ------------------------------------------------------- room artwork ----
+class RoomBanner(tk.Canvas):
+    image_ref: ImageTk.PhotoImage
+
+
+def draw_room_image(canvas: RoomBanner, image: Image.Image | None,
+                    width: int, height: int, corner_radius: int) -> None:
+    if image is None or width < 1 or height < 1:
+        return
+    fitted_image = ImageOps.fit(
+        image, (width, height), method=Image.Resampling.LANCZOS)
+    radius = min(corner_radius, (width - 1) // 2, (height - 1) // 2)
+    if radius > 0:
+        mask = Image.new("L", (width, height), 0)
+        mask_draw = ImageDraw.Draw(mask)
+        mask_draw.rounded_rectangle(
+            (0, 0, width - 1, height - 1), radius=radius, fill=255)
+        mask_draw.rectangle((0, radius, width - 1, height - 1), fill=255)
+        fitted_image.putalpha(mask)
+    photo = ImageTk.PhotoImage(fitted_image, master=canvas)
+    canvas.delete("all")
+    canvas.create_image(0, 0, image=photo, anchor="nw")
+    canvas.image_ref = photo
 
 
 class ChatView(tk.Frame):
@@ -324,7 +387,9 @@ class ChatWindow:
         self.port = tk.StringVar(value=str(port))
         self.username = tk.StringVar()
         self.status = tk.StringVar(value="Enter a username and connect to a server.")
-        self.room_status = tk.StringVar(value="Choose a room to start chatting.")
+        self.room_title = tk.StringVar(value="Choose a room to start chatting.")
+        self.room_history = tk.StringVar()
+        self.room_title_label: tk.Label | None = None
 
         self.sock: socket.socket | None = None
         self.reader = None
@@ -337,6 +402,18 @@ class ChatWindow:
         self.room_usernames: set[str] = set()
         self.chat_usernames: set[str] = set()
         self.user_colors: dict[str, str] = {}
+        self.room_counts: dict[str, int] = {}
+        self.room_list_items: list[tk.Label] = []
+        self.room_art: dict[str, Image.Image] = {}
+        image_dir = Path(__file__).resolve().parent / "images"
+        for room_name, filename in ROOM_IMAGE_FILES.items():
+            with Image.open(image_dir / filename) as image:
+                self.room_art[room_name] = image.convert("RGB")
+        self.room_desc = tk.StringVar()
+        self.users_title = tk.StringVar(value="ONLINE · 0")
+        self.screens: dict[str, tk.Frame] = {}
+        self.current_screen = "connect"
+        self.status_dots: list[tk.Label] = []
 
         self._setup_styles()
         self._build_ui()
@@ -353,18 +430,23 @@ class ChatWindow:
         s.map("Vertical.TScrollbar", background=[("active", ACCENT)])
 
     def _label(self, parent: tk.Misc, text: str = "", var: tk.StringVar | None = None,
-               muted: bool = False, size: int = 10, bold: bool = False) -> tk.Label:
-        return tk.Label(parent, text=text, textvariable=var, bg=self.card,
-                        fg=MUTED if muted else TEXT, anchor="w",
-                        font=(FONT, size, "bold" if bold else "normal"))
+               muted: bool = False, size: int = 10, bold: bool = False,
+               bg: str | None = None) -> tk.Label:
+        label = tk.Label(parent, text=text, bg=bg or self.card,
+                         fg=MUTED if muted else TEXT, anchor="w",
+                         font=(FONT, size, "bold" if bold else "normal"))
+        if var is not None:
+            label.configure(textvariable=var)
+        return label
 
-    def _panel(self, parent: tk.Misc, **kw) -> RoundedFrame:
-        return RoundedFrame(parent, fill=self.card, outline=BORDER, bg=self.bg, **kw)
+    def _panel(self, parent: tk.Misc, *, fill: str | None = None, **kw) -> RoundedFrame:
+        return RoundedFrame(parent, fill=fill if fill is not None else self.card,
+                            outline=BORDER, bg=self.bg, **kw)
 
     def _well(self, parent: tk.Misc, **kw) -> RoundedFrame:
         """Inset area for lists / chat."""
         return RoundedFrame(parent, fill=INPUT_BG, outline=BORDER, bg=self.card,
-                            radius=12, pad=(8, 8), **kw)
+                            radius=12, pad=(5, 5), **kw)
 
     def _make_listbox(self, parent: tk.Misc) -> tk.Listbox:
         return tk.Listbox(
@@ -376,82 +458,176 @@ class ChatWindow:
 
     # ----------------------------------------------------------------- UI --
     def _build_ui(self) -> None:
-        self.root.columnconfigure(1, weight=1)
-        self.root.rowconfigure(1, weight=1)
+        # Three screens stacked in one container: connect -> rooms -> chat.
+        self.container = tk.Frame(self.root, bg=self.bg)
+        self.container.pack(fill="both", expand=True)
+        self.container.rowconfigure(0, weight=1)
+        self.container.columnconfigure(0, weight=1)
+        for name, build in (("connect", self._build_connect_screen),
+                            ("rooms", self._build_rooms_screen),
+                            ("chat", self._build_chat_screen)):
+            frame = tk.Frame(self.container, bg=self.bg)
+            frame.grid(row=0, column=0, sticky="nsew")
+            self.screens[name] = frame
+            build(frame)
+        self.status.trace_add("write", self._update_connection_indicator)
+        self._update_connection_indicator()
+        self._set_chat_enabled(False)
+        self._show_screen("connect")
 
-        # ---- header / connection
-        header = self._panel(self.root, height=88)
-        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(16, 8))
-        hi = header.inner
-        hi.columnconfigure(1, weight=1)
-        brand = tk.Frame(hi, bg=self.card)
-        brand.grid(row=0, column=0, sticky="w", padx=(6, 0))
-        self._label(brand, "IsKonnect", size=17, bold=True).pack(anchor="w")
-        self._label(brand, "Hobby chat rooms", muted=True, size=9).pack(anchor="w")
+    def _show_screen(self, name: str) -> None:
+        self.current_screen = name
+        self.screens[name].tkraise()
+        if name == "rooms":
+            self._render_room_cards()
 
-        fields = tk.Frame(hi, bg=self.card)
-        fields.grid(row=0, column=2, sticky="e")
-        self.host_entry = self._field(fields, "Server", self.host, 160, 0)
-        self.port_entry = self._field(fields, "Port", self.port, 84, 1)
-        self.username_entry = self._field(fields, "Username", self.username, 160, 2)
+    def _top_bar(self, parent: tk.Misc, *, padx: int = 16,
+                 pady: tuple[int, int] = (16, 10)) -> tk.Frame:
+        bar = self._panel(parent, height=60)
+        bar.pack(fill="x", padx=padx, pady=pady)
+        self._label(bar.inner, "IsKonnect", size=15, bold=True).pack(side="left", padx=(6, 0))
+        self._label(bar.inner, "Hobby chat rooms", muted=True, size=9).pack(
+            side="left", padx=(12, 0))
+        return bar.inner
+
+    def _status_row(self, parent: tk.Misc, bg: str, wrap: int = 360) -> tk.Frame:
+        row = tk.Frame(parent, bg=bg)
+        dot = tk.Label(row, text="●", fg=ACCENT, bg=bg, font=(FONT, 8))
+        dot.pack(side="left")
+        tk.Label(row, textvariable=self.status, fg=MUTED, bg=bg, anchor="w",
+                 font=(FONT, 9), wraplength=wrap, justify="left").pack(side="left", padx=6)
+        self.status_dots.append(dot)
+        return row
+
+    def _labeled_entry(self, parent: tk.Misc, caption: str,
+                       var: tk.StringVar) -> tuple[tk.Frame, tk.Entry]:
+        box = tk.Frame(parent, bg=self.card)
+        self._label(box, caption, muted=True, size=9).pack(anchor="w", pady=(0, 4))
+        entry = RoundedEntry(box, textvariable=var, bg=self.card, height=40)
+        entry.pack(fill="x")
+        return box, entry.entry
+
+    # ---- screen 1: connect
+    def _build_connect_screen(self, parent: tk.Frame) -> None:
+        self._top_bar(parent)
+        body = tk.Frame(parent, bg=self.bg)
+        body.pack(fill="both", expand=True)
+        card = RoundedFrame(body, fill=self.card, outline=BORDER, bg=self.bg, radius=16,
+                            pad=(28, 24), width=440, height=360)
+        card.place(relx=0.5, rely=0.45, anchor="center")
+        ci = card.inner
+        self._label(ci, "Connect to server", size=18, bold=True).pack(anchor="w")
+        self._label(ci, "Enter the server details and pick a unique username.",
+                    muted=True, size=9).pack(anchor="w", pady=(2, 14))
+        row = tk.Frame(ci, bg=self.card)
+        row.pack(fill="x")
+        row.columnconfigure(0, weight=2)
+        row.columnconfigure(1, weight=1)
+        host_box, self.host_entry = self._labeled_entry(row, "Server IP", self.host)
+        host_box.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+        port_box, self.port_entry = self._labeled_entry(row, "Port", self.port)
+        port_box.grid(row=0, column=1, sticky="ew")
+        user_box, self.username_entry = self._labeled_entry(ci, "Username", self.username)
+        user_box.pack(fill="x", pady=(14, 0))
         self.username_entry.bind("<Return>", lambda e: self.connect())
-        self.connect_button = RoundedButton(fields, text="Connect", command=self.connect,
-                                            bg=self.card, kind="green", width=96)
-        self.connect_button.grid(row=1, column=3, padx=(4, 0), pady=(2, 0))
+        self._status_row(ci, self.card, wrap=340).pack(anchor="w", pady=(14, 10))
+        self.connect_button = RoundedButton(ci, text="Connect", command=self.connect,
+                                            bg=self.card, kind="green", height=42)
+        self.connect_button.pack(fill="x")
 
-        # ---- sidebar
-        sidebar = self._panel(self.root, width=250)
-        sidebar.grid(row=1, column=0, sticky="ns", padx=(16, 10), pady=8)
+    # ---- screen 2: room selection
+    def _build_rooms_screen(self, parent: tk.Frame) -> None:
+        bar = self._top_bar(parent)
+        self._status_row(bar, self.card, wrap=420).pack(side="right")
+        body = tk.Frame(parent, bg=self.bg)
+        body.pack(fill="both", expand=True, padx=24, pady=(10, 24))
+        self._label(body, "Choose a hobby room", size=18, bold=True, bg=self.bg).pack(anchor="w")
+        self._label(body, "Messages are visible only to members of the room you join.",
+                    muted=True, size=9, bg=self.bg).pack(anchor="w", pady=(2, 14))
+        self.room_cards = tk.Frame(body, bg=self.bg)
+        self.room_cards.pack(fill="both", expand=True)
+        self.room_cards.rowconfigure(0, weight=1)
+
+    def _render_room_cards(self) -> None:
+        for child in self.room_cards.winfo_children():
+            child.destroy()
+        for index, name in enumerate(self.room_names):
+            self.room_cards.columnconfigure(index, weight=1, uniform="room")
+            card = RoundedFrame(self.room_cards, fill=ROOM_CARD, outline=ROOM_CARD_BORDER,
+                                bg=self.bg, radius=ROOM_CARD_RADIUS, pad=(3, 3))
+            card.grid(row=0, column=index, sticky="nsew", padx=8)
+            ci = card.inner
+            banner = RoomBanner(ci, height=110, bg=ROOM_CARD,
+                                highlightthickness=0, bd=0)
+            banner.pack(fill="x")
+            banner.bind("<Configure>", lambda e, c=banner, n=name:
+                        draw_room_image(
+                            c, self.room_art.get(n), e.width, e.height,
+                            ROOM_CARD_RADIUS - 3))
+            body = tk.Frame(ci, bg=ROOM_CARD)
+            body.pack(fill="both", expand=True, padx=14, pady=14)
+            tk.Label(body, text=name, bg=ROOM_CARD, fg=TEXT, anchor="w",
+                     font=(FONT, 14, "bold")).pack(anchor="w")
+            tk.Label(body, text=ROOM_INFO.get(name, ""), bg=ROOM_CARD, fg=ROOM_CARD_TEXT,
+                     font=(FONT, 10), wraplength=190, justify="left", anchor="nw").pack(
+                         fill="x", pady=(8, 0))
+            RoundedButton(
+                body, text=f"Join {name}", command=lambda n=name: self.join_room(n),
+                bg=ROOM_CARD, kind=ROOM_BUTTON_KINDS.get(name, "green"), height=40
+            ).pack(side="bottom", fill="x")
+            tk.Label(body, text=f"● {self.room_counts.get(name, 0)} online", bg=ROOM_CARD,
+                     fg=GREEN, font=(FONT, 9), anchor="w").pack(
+                         side="bottom", anchor="w", pady=(0, 10))
+
+    # ---- screen 3: chat room
+    def _build_chat_screen(self, parent: tk.Frame) -> None:
+        bar = self._top_bar(parent, padx=4, pady=(4, 4))
+        self.leave_button = RoundedButton(bar, text="Leave room", command=self.leave_room,
+                                          bg=self.card, kind="ghost", width=110, height=32)
+        self.leave_button.pack(side="right")
+        self._status_row(bar, self.card, wrap=420).pack(side="right", padx=(0, 4))
+
+        body = tk.Frame(parent, bg=self.bg)
+        body.pack(fill="both", expand=True, padx=4, pady=(0, 4))
+        body.columnconfigure(1, weight=1)
+        body.rowconfigure(0, weight=1)
+
+        # left: room switcher
+        sidebar = self._panel(body, fill=CHAT_PANEL_BG, width=220, pad=(5, 5))
+        sidebar.grid(row=0, column=0, sticky="ns", padx=(0, 2))
         si = sidebar.inner
-        self._label(si, "HOBBY ROOMS", muted=True, size=8, bold=True).pack(anchor="w")
-        rooms_well = self._well(si, height=150)
-        rooms_well.pack(fill="x", pady=(6, 8))
-        self.rooms_list = self._make_listbox(rooms_well.inner)
+        self._label(si, "ROOMS", muted=True, size=8, bold=True, bg=CHAT_PANEL_BG).pack(
+            anchor="w", pady=(0, 2))
+        rooms_well = self._well(si, height=130)
+        rooms_well.pack(fill="x")
+        self.rooms_list = tk.Frame(rooms_well.inner, bg=INPUT_BG)
         self.rooms_list.pack(fill="both", expand=True)
-        self.rooms_list.bind("<ButtonRelease-1>", self._on_room_selection)
-        self.rooms_list.bind("<KeyRelease>", self._on_room_selection)
-        self.rooms_list.bind("<Double-Button-1>", self._join_on_double_click)
 
-        self.join_button = RoundedButton(si, text="Join room", command=self.join_room,
-                                         bg=self.card, kind="green", height=36)
-        self.join_button.pack(fill="x", pady=3)
-        self.leave_button = RoundedButton(si, text="Leave room", command=self.leave_room,
-                                          bg=self.card, kind="ghost", height=36)
-        self.leave_button.pack(fill="x", pady=3)
-
-        self._label(si, "ONLINE IN THIS ROOM", muted=True, size=8,
-                    bold=True).pack(anchor="w", pady=(16, 0))
-        users_well = self._well(si)
-        users_well.pack(fill="both", expand=True, pady=(6, 0))
-        self.users_list = self._make_listbox(users_well.inner)
-        self.users_list.pack(fill="both", expand=True)
-
-        # ---- chat
-        chat = self._panel(self.root)
-        chat.grid(row=1, column=1, sticky="nsew", padx=(0, 16), pady=8)
+        # centre: messages + composer
+        center = tk.Frame(body, bg=self.bg)
+        center.grid(row=0, column=1, sticky="nsew")
+        center.rowconfigure(0, weight=1)
+        center.columnconfigure(0, weight=1)
+        chat = self._panel(center, fill=CHAT_PANEL_BG, pad=(5, 5))
+        chat.grid(row=0, column=0, sticky="nsew")
         ci = chat.inner
-        self._label(ci, var=self.room_status, size=11, bold=True).pack(
-            anchor="w", padx=4, pady=(0, 8))
+        room_header = tk.Frame(ci, bg=CHAT_PANEL_BG)
+        room_header.pack(anchor="w", padx=4)
+        self.room_title_label = self._label(
+            room_header, var=self.room_title, size=13, bold=True, bg=CHAT_PANEL_BG)
+        self.room_title_label.pack(side="left")
+        self._label(room_header, var=self.room_history, muted=True, size=9,
+                    bg=CHAT_PANEL_BG).pack(side="left", padx=(6, 0))
+        self._label(ci, var=self.room_desc, muted=True, size=9, bg=CHAT_PANEL_BG).pack(
+            anchor="w", padx=4, pady=(0, 2))
         log_well = self._well(ci)
         log_well.pack(fill="both", expand=True)
         self.chat_view = ChatView(
             log_well.inner, color_for=lambda name: self.user_colors.get(name, ACCENT))
         self.chat_view.pack(fill="both", expand=True)
 
-        # ---- composer
-        connection_status = tk.Frame(self.root, bg=self.bg)
-        connection_status.grid(row=2, column=0, sticky="w", padx=(16, 10), pady=8)
-        connection_status.columnconfigure(1, weight=1)
-        self.connection_indicator = tk.Label(
-            connection_status, text="●", fg=ACCENT, bg=self.bg, font=(FONT, 8))
-        self.connection_indicator.grid(row=0, column=0, sticky="w")
-        tk.Label(connection_status, textvariable=self.status, fg=MUTED, bg=self.bg,
-                 anchor="w", font=(FONT, 9), wraplength=230, justify="left").grid(
-                     row=0, column=1, sticky="w", padx=6)
-        self.status.trace_add("write", self._update_connection_indicator)
-        self._update_connection_indicator()
-        composer = tk.Frame(self.root, bg=self.bg)
-        composer.grid(row=2, column=1, sticky="ew", padx=(0, 16), pady=8)
+        composer = tk.Frame(center, bg=self.bg)
+        composer.grid(row=1, column=0, sticky="ew", pady=(2, 0))
         composer.columnconfigure(0, weight=1)
         self.message = tk.StringVar()
         message_box = RoundedEntry(composer, textvariable=self.message, bg=self.bg,
@@ -467,20 +643,22 @@ class ChatWindow:
         self.message_entry.bind("<Return>", self._send_on_return)
         self.send_button = RoundedButton(composer, text="Send", command=self.send_chat,
                                          bg=self.bg, kind="green", width=92, height=42)
-        self.send_button.grid(row=0, column=1, padx=(8, 0))
+        self.send_button.grid(row=0, column=1, padx=(2, 0))
 
-        self._set_room_controls(False)
-        self._set_chat_enabled(False)
+        # right: online users
+        users = self._panel(body, fill=CHAT_PANEL_BG, width=200, pad=(5, 5))
+        users.grid(row=0, column=2, sticky="ns", padx=(2, 0))
+        ui = users.inner
+        online_title = self._label(ui, var=self.users_title, muted=True, size=8,
+                                   bold=True, bg=CHAT_PANEL_BG)
+        online_title.configure(fg=GREEN)
+        online_title.pack(anchor="w", pady=(0, 2))
+        users_well = self._well(ui)
+        users_well.pack(fill="both", expand=True)
+        self.users_list = self._make_listbox(users_well.inner)
+        self.users_list.pack(fill="both", expand=True)
 
-    def _field(self, parent: tk.Frame, caption: str, var: tk.StringVar, width: int,
-               column: int) -> tk.Entry:
-        self._label(parent, caption, muted=True, size=9).grid(row=0, column=column,
-                                                              sticky="w", padx=(0, 8))
-        box = RoundedEntry(parent, textvariable=var, bg=self.card, width=width)
-        box.grid(row=1, column=column, padx=(0, 8), pady=(2, 0))
-        return box.entry
 
-    # ----------------------------------------------------- networking/logic --
     def connect(self) -> None:
         if self.connected:
             name = self.username.get().strip()
@@ -564,8 +742,8 @@ class ChatWindow:
             self.connect_button.configure(state="disabled")
             self.username_entry.configure(state="disabled")
             self._update_rooms(message["rooms"])
-            self._set_room_controls(True)
             self.status.set(f"Logged in as {message['username']}. Join a room to chat.")
+            self._show_screen("rooms")
         elif kind == "rooms":
             self._update_rooms(message["rooms"])
         elif kind == "joined":
@@ -576,13 +754,14 @@ class ChatWindow:
             self._clear_chat()
             self.current_room = room
             self.status.set(f"Connected in {room}")
-            self.rooms_list.selection_clear(0, tk.END)
-            self._set_room_controls(self.logged_in)
             self._highlight_current_room()
-            self.room_status.set(f"{room}  ·  {message['history']} previous messages")
+            self._set_room_header(room, message["history"])
+            self.room_desc.set(ROOM_INFO.get(room, ""))
             self._update_users(message["users"])
             self._update_room_count(room, len(message["users"]))
             self._set_chat_enabled(True)
+            self._show_screen("chat")
+            self.message_entry.focus_set()
             self._send({"type": "rooms"})
         elif kind == "chat":
             self._append_chat(message)
@@ -600,48 +779,53 @@ class ChatWindow:
             self.status.set(f"Server: {message}")
 
     def _update_rooms(self, rooms: list[dict]) -> None:
-        state = self.rooms_list.cget("state")
-        self.rooms_list.configure(state="normal")
-        try:
-            self.rooms_list.delete(0, tk.END)
-            self.room_names = []
-            for room in rooms:
-                name = room["name"]
-                self.room_names.append(name)
-                self.rooms_list.insert(tk.END, f"  {name}  ({room['count']} online)")
-            self._highlight_current_room()
-        finally:
-            self.rooms_list.configure(state=state)
-        self._set_room_controls(self.logged_in)
+        self.room_names = [room["name"] for room in rooms]
+        self.room_counts = {room["name"]: room["count"] for room in rooms}
+        self._refresh_room_views()
+
+    def _set_room_header(self, room: str | None, history: int = 0) -> None:
+        if room is None:
+            self.room_title.set("Choose a room to start chatting.")
+            self.room_history.set("")
+            color = TEXT
+        else:
+            self.room_title.set(room)
+            self.room_history.set(f"· {history} previous messages")
+            color = ROOM_TITLE_COLORS.get(room, TEXT)
+        if self.room_title_label is not None:
+            self.room_title_label.configure(fg=color)
+
+    def _refresh_room_views(self) -> None:
+        for item in self.room_list_items:
+            item.destroy()
+        self.room_list_items.clear()
+        for name in self.room_names:
+            item = tk.Label(
+                self.rooms_list, text=f"  {name}  ({self.room_counts.get(name, 0)})",
+                bg=INPUT_BG, fg=TEXT, anchor="w", font=(FONT, 10), padx=8, pady=8,
+                cursor="hand2")
+            item.pack(fill="x", pady=(0, 4))
+            item.bind("<ButtonRelease-1>", lambda event, room=name: self.join_room(room))
+            self.room_list_items.append(item)
+        self._highlight_current_room()
+        if self.current_screen == "rooms":
+            self._render_room_cards()
 
     def _update_room_count(self, room: str, count: int) -> None:
-        try:
-            index = self.room_names.index(room)
-        except ValueError:
-            return
-
-        state = self.rooms_list.cget("state")
-        selected = index in self.rooms_list.curselection()
-        self.rooms_list.configure(state="normal")
-        try:
-            self.rooms_list.delete(index)
-            self.rooms_list.insert(index, f"  {room}  ({count} online)")
-            if selected:
-                self.rooms_list.selection_set(index)
-            self._highlight_current_room()
-        finally:
-            self.rooms_list.configure(state=state)
+        if room in self.room_counts:
+            self.room_counts[room] = count
+            self._refresh_room_views()
 
     def _highlight_current_room(self) -> None:
-        for index, room in enumerate(self.room_names):
+        for room, item in zip(self.room_names, self.room_list_items):
             active = room == self.current_room
-            self.rooms_list.itemconfig(
-                index,
+            item.configure(
                 background=JOINED_ROOM_BG if active else INPUT_BG,
                 foreground=JOINED_ROOM_FG if active else TEXT)
 
     def _update_users(self, users: list[str]) -> None:
         self.room_usernames = set(users)
+        self.users_title.set(f"ONLINE · {len(users)}")
         self._refresh_user_colors()
         self.users_list.delete(0, tk.END)
         for index, username in enumerate(users):
@@ -677,41 +861,17 @@ class ChatWindow:
         self.chat_usernames.clear()
         self.user_colors.clear()
 
-    def _set_room_controls(self, enabled: bool) -> None:
-        state = "normal" if enabled else "disabled"
-        joined = self.current_room is not None
-        selection = self.rooms_list.curselection()
-        selected_room = (
-            self.room_names[selection[0]]
-            if selection and selection[0] < len(self.room_names) else None)
-        show_joined = joined and selected_room in (None, self.current_room)
-        self.join_button.configure(
-            text="Joined" if show_joined else "Join room",
-            state="disabled" if show_joined or not enabled else "normal")
-        self.leave_button.configure(state=state)
-        self.rooms_list.configure(state=state)
 
     def _set_chat_enabled(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
         self.message_entry.configure(state=state)
         self.send_button.configure(state=state)
 
-    def join_room(self) -> None:
-        selection = self.rooms_list.curselection()
-        if not self.logged_in or not selection:
-            return
-        room = self.room_names[selection[0]]
-        if room == self.current_room:
+    def join_room(self, room: str) -> None:
+        if not self.logged_in or room == self.current_room:
             return
         if self._send({"type": "join", "room": room}):
             self.status.set(f"Joining {room}...")
-
-    def _on_room_selection(self, event: tk.Event) -> None:
-        self.root.after_idle(lambda: self._set_room_controls(self.logged_in))
-
-    def _join_on_double_click(self, event: tk.Event) -> None:
-        if event.widget is self.rooms_list:
-            self.join_room()
 
     def _send_on_return(self, event: tk.Event) -> str:
         if event.widget is self.message_entry:
@@ -732,22 +892,21 @@ class ChatWindow:
 
     def _update_connection_indicator(self, *_args: str) -> None:
         status = self.status.get()
-        if not status:
-            self.connection_indicator.grid_remove()
-            return
-        self.connection_indicator.configure(
-            fg=GREEN if status.startswith("Connected") else ACCENT)
-        self.connection_indicator.grid()
+        color = GREEN if status.startswith("Connected") else ACCENT
+        for dot in self.status_dots:
+            dot.configure(text="●" if status else "", fg=color)
 
     def leave_room(self) -> None:
         if self.current_room is not None and self._send({"type": "leave"}):
             self.current_room = None
             self._highlight_current_room()
-            self._set_room_controls(self.logged_in)
-            self.status.set("")
-            self.room_status.set("Choose a room to start chatting.")
+            self.status.set(f"Logged in as {self.username.get()}. Join a room to chat.")
+            self._set_room_header(None)
+            self.room_desc.set("")
             self._update_users([])
             self._set_chat_enabled(False)
+            self._show_screen("rooms")
+            self._send({"type": "rooms"})
 
     def send_chat(self) -> None:
         text = self.message.get().strip()
@@ -776,11 +935,12 @@ class ChatWindow:
         self.host_entry.configure(state="normal")
         self.port_entry.configure(state="normal")
         self.username_entry.configure(state="normal")
-        self._set_room_controls(False)
         self._set_chat_enabled(False)
         self._update_users([])
-        self.room_status.set("Choose a room to start chatting.")
+        self._set_room_header(None)
+        self.room_desc.set("")
         self.status.set(f"Disconnected: {reason}")
+        self._show_screen("connect")
 
     def close(self) -> None:
         if self.sock is not None:

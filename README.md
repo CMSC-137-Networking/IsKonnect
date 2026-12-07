@@ -17,8 +17,12 @@ only to the members of the sender's room.
 - [x] Automated tests and a terminal test client
 - [x] Graphical user interface
 ## Requirements
- 
-Python 3.9+ and nothing else (standard library only).
+
+Python 3.9+ and Pillow 9.1+ for the GUI room banners. Install dependencies with:
+
+```bash
+python -m pip install -r requirements.txt
+```
  
 ## Running
  
