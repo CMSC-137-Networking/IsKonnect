@@ -1,24 +1,324 @@
-"""Tkinter client for the IsKonnect TCP chat server."""
+"""Tkinter client for the IsKonnect TCP chat server (modern rounded dark theme)."""
 
 from __future__ import annotations
 
 import argparse
+import colorsys
+import hashlib
 import queue
 import socket
 import threading
 import time
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 
 from protocol import DEFAULT_PORT, ROOMS, ProtocolError, encode_frame, read_frame
 
+# ---------------------------------------------------------------- theme ----
+# Palette: Lavender #A587FF, Sage green #B8CDB5, Cream #FFF4E6, Dark plum gray #554C63
+WIN_BG = "#241A34"        # window (dark plum gray)
+CARD = "#50354d"          # panels
+INPUT_BG = "#241936"      # inputs, lists, chat area
+BORDER = "#7b68b8"
+TEXT = "#FFF4E6"          # cream
+MUTED = "#EFFFED"         # sage green
+ACCENT = "#C9A45C"     # lavender
+ACCENT_HOVER = "#B79FFF"
+ACCENT_DOWN = "#8F6CF0"
+ACCENT_TEXT = "#2f2a3a"   # text on lavender buttons / selections
+GREEN = "#76C77C"
+GREEN_HOVER = "#90D893"
+GREEN_DOWN = "#5DAF67"
+GREEN_TEXT = "#1F2B22"
+JOINED_ROOM_BG = "#C9A45C"
+JOINED_ROOM_FG = WIN_BG
+ROOM_SELECTION_BG = "#8F6CF0"
+OTHER_MESSAGE_BG = "#784572"
+DISABLED = "#6b6179"
+DIM_TEXT = "#9d94aa"
+HOVER_FILL = "#6d6380"
+DOWN_FILL = "#766c8a"
+FONT = "Helvetica"
 
+
+def _rgb(color: str) -> tuple[int, int, int]:
+    return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+def _user_color(name: str, used: set[str]) -> str:
+    key = name.casefold().encode("utf-8")
+    candidate = 0
+    while True:
+        digest = hashlib.sha256(key + candidate.to_bytes(4, "big")).digest()
+        hue = int.from_bytes(digest[:4], "big") / 2**32
+        saturation = 0.68 + digest[4] / 255 * 0.12
+        lightness = 0.68 + digest[5] / 255 * 0.08
+        red, green, blue = colorsys.hls_to_rgb(hue, lightness, saturation)
+        color = f"#{round(red * 255):02X}{round(green * 255):02X}{round(blue * 255):02X}"
+        if color not in used:
+            return color
+        candidate += 1
+
+
+# ------------------------------------------------------ rounded widgets ----
+def round_rect(canvas: tk.Canvas, x1: float, y1: float, x2: float, y2: float,
+               r: float, **kw) -> int:
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+    pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+           x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2, x2 - r, y2, x2 - r, y2,
+           x1 + r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y2 - r, x1, y1 + r,
+           x1, y1 + r, x1, y1]
+    return canvas.create_polygon(pts, smooth=True, **kw)
+
+
+class RoundedFrame(tk.Canvas):
+    """A rounded panel. Put child widgets in `.inner`."""
+
+    def __init__(self, parent: tk.Misc, *, fill: str, outline: str, bg: str,
+                 radius: int = 16, pad: tuple[int, int] = (12, 12), **kw) -> None:
+        super().__init__(parent, bg=bg, highlightthickness=0, bd=0, **kw)
+        self.fill, self.outline, self.radius, self.pad = fill, outline, radius, pad
+        self.inner = tk.Frame(self, bg=fill)
+        self._window = self.create_window(pad[0], pad[1], window=self.inner, anchor="nw")
+        self.bind("<Configure>", self._redraw)
+
+    def _redraw(self, event: tk.Event) -> None:
+        w, h = event.width, event.height
+        self.delete("shape")
+        round_rect(self, 1, 1, w - 2, h - 2, self.radius, fill=self.fill,
+                   outline=self.outline, width=1, tags="shape")
+        self.tag_lower("shape")
+        self.coords(self._window, self.pad[0], self.pad[1])
+        self.itemconfigure(self._window, width=max(1, w - 2 * self.pad[0]),
+                           height=max(1, h - 2 * self.pad[1]))
+
+    def set_outline(self, color: str) -> None:
+        self.outline = color
+        self.itemconfigure("shape", outline=color)
+
+
+class RoundedEntry(RoundedFrame):
+    """Rounded text input. The real tk.Entry is `.entry`."""
+
+    def __init__(self, parent: tk.Misc, *, textvariable: tk.StringVar, bg: str,
+                 width: int = 160, height: int = 36) -> None:
+        super().__init__(parent, fill=INPUT_BG, outline=BORDER, bg=bg, radius=10,
+                         pad=(12, 5), width=width, height=height)
+        self.entry = tk.Entry(
+            self.inner, textvariable=textvariable, bd=0, highlightthickness=0,
+            bg=INPUT_BG, fg=TEXT, insertbackground=TEXT, font=(FONT, 10),
+            disabledbackground=INPUT_BG, disabledforeground=DIM_TEXT,
+            selectbackground=ACCENT, selectforeground=ACCENT_TEXT)
+        self.entry.pack(fill="both", expand=True)
+        self.entry.bind("<FocusIn>", lambda e: self.set_outline(ACCENT))
+        self.entry.bind("<FocusOut>", lambda e: self.set_outline(BORDER))
+
+
+class RoundedButton(tk.Canvas):
+    """Rounded button supporting configure(text=..., state=..., command=...)."""
+
+    def __init__(self, parent: tk.Misc, *, text: str, command, bg: str,
+                 kind: str = "accent", width: int = 100, height: int = 36) -> None:
+        super().__init__(parent, width=width, height=height, bg=bg,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._text, self._command, self._kind = text, command, kind
+        self._state, self._hover, self._down = "normal", False, False
+        self.bind("<Configure>", lambda e: self._draw())
+        self.bind("<Enter>", lambda e: self._set(hover=True))
+        self.bind("<Leave>", lambda e: self._set(hover=False, down=False))
+        self.bind("<ButtonPress-1>", lambda e: self._set(down=True))
+        self.bind("<ButtonRelease-1>", self._release)
+
+    def _set(self, **flags: bool) -> None:
+        self._hover = flags.get("hover", self._hover)
+        self._down = flags.get("down", self._down)
+        self._draw()
+
+    def _release(self, event: tk.Event) -> None:
+        was_down, self._down = self._down, False
+        self._draw()
+        inside = 0 <= event.x <= self.winfo_width() and 0 <= event.y <= self.winfo_height()
+        if was_down and inside and self._state == "normal" and self._command:
+            self._command()
+
+    def configure(self, cnf=None, **kw):  # type: ignore[override]
+        if cnf:
+            kw.update(cnf)
+        if "text" in kw:
+            self._text = kw.pop("text")
+        if "command" in kw:
+            self._command = kw.pop("command")
+        if "state" in kw:
+            self._state = kw.pop("state")
+            super().configure(cursor="hand2" if self._state == "normal" else "arrow")
+        if kw:
+            super().configure(**kw)
+        self._draw()
+
+    config = configure  # type: ignore[assignment]
+
+    def _colors(self) -> tuple[str, str, str]:
+        bg = self.cget("bg")
+        if self._state != "normal":
+            return (DISABLED, DISABLED, DIM_TEXT) if self._kind in ("accent", "green") else (bg, DISABLED, DIM_TEXT)
+        if self._kind == "accent":
+            fill = ACCENT_DOWN if self._down else ACCENT_HOVER if self._hover else ACCENT
+            return fill, fill, ACCENT_TEXT
+        if self._kind == "green":
+            fill = GREEN_DOWN if self._down else GREEN_HOVER if self._hover else GREEN
+            return fill, fill, GREEN_TEXT
+        fill = DOWN_FILL if self._down else HOVER_FILL if self._hover else bg
+        return fill, ACCENT if self._hover else BORDER, TEXT
+
+    def _draw(self) -> None:
+        w, h = self.winfo_width(), self.winfo_height()
+        if w < 4 or h < 4:
+            return
+        fill, outline, text = self._colors()
+        self.delete("all")
+        round_rect(self, 1, 1, w - 2, h - 2, 10, fill=fill, outline=outline, width=1)
+        self.create_text(w / 2, h / 2, text=self._text, fill=text,
+                         font=(FONT, 10, "bold" if self._kind in ("accent", "green") else "normal"))
+
+
+class ChatView(tk.Frame):
+    """Scrollable chat drawn with rounded bubbles (yours on the right, others on the left)."""
+
+    PADX, PADY, GAP, MARGIN, RADIUS = 14, 8, 10, 12, 16
+
+    def __init__(self, parent: tk.Misc, *, color_for) -> None:
+        super().__init__(parent, bg=INPUT_BG)
+        self._color_for = color_for
+        self.canvas = tk.Canvas(self, bg=INPUT_BG, highlightthickness=0, bd=0,
+                                yscrollincrement=16)
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=self.scrollbar.set)
+        self.scrollbar.pack(side="right", fill="y")
+        self.canvas.pack(side="left", fill="both", expand=True)
+
+        self._body_font = tkfont.Font(family=FONT, size=10)
+        self._name_font = tkfont.Font(family=FONT, size=9, weight="bold")
+        self._time_font = tkfont.Font(family=FONT, size=8)
+        self._messages: list[dict] = []
+        self._y = self.MARGIN
+        self._width = 0
+
+        self.canvas.bind("<Configure>", self._on_configure)
+        self.canvas.bind("<Enter>", lambda e: self._bind_wheel(True))
+        self.canvas.bind("<Leave>", lambda e: self._bind_wheel(False))
+
+    # -- public API
+    def add(self, name: str, text: str, time_text: str, mine: bool) -> None:
+        message = {"name": name, "text": text, "time": time_text, "mine": mine}
+        stick = mine or self._at_bottom()
+        self._messages.append(message)
+        self._draw(message)
+        self._finish()
+        if stick:
+            self.canvas.yview_moveto(1)
+
+    def clear(self) -> None:
+        self._messages.clear()
+        self.canvas.delete("all")
+        self._y = self.MARGIN
+        self._finish()
+
+    def refresh(self) -> None:
+        """Redraw everything (after a resize or a user colour change)."""
+        stick = self._at_bottom()
+        self.canvas.delete("all")
+        self._y = self.MARGIN
+        for message in self._messages:
+            self._draw(message)
+        self._finish()
+        if stick:
+            self.canvas.yview_moveto(1)
+
+    # -- internals
+    def _at_bottom(self) -> bool:
+        return self.canvas.yview()[1] >= 0.999
+
+    def _on_configure(self, event: tk.Event) -> None:
+        if event.width != self._width:
+            self._width = event.width
+            self.refresh()
+
+    def _finish(self) -> None:
+        height = max(self._y + self.MARGIN - self.GAP, 1)
+        self.canvas.configure(scrollregion=(0, 0, max(self._width, 1), height))
+
+    def _bind_wheel(self, on: bool) -> None:
+        for sequence in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            if on:
+                self.canvas.bind_all(sequence, self._on_wheel)
+            else:
+                self.canvas.unbind_all(sequence)
+
+    def _on_wheel(self, event: tk.Event) -> None:
+        num = getattr(event, "num", 0)
+        if num == 4:
+            step = -1
+        elif num == 5:
+            step = 1
+        else:
+            step = -1 if event.delta > 0 else 1
+        self.canvas.yview_scroll(step * 3, "units")
+
+    def _draw(self, m: dict) -> None:
+        c = self.canvas
+        cw = max(self._width, 320)
+        wrap = max(80, int((cw - 2 * self.MARGIN) * 0.72) - 2 * self.PADX)
+        mine = m["mine"]
+        if mine:
+            fill, body_fg, time_fg = ACCENT, ACCENT_TEXT, ACCENT_TEXT
+        else:
+            fill, body_fg, time_fg = OTHER_MESSAGE_BG, TEXT, MUTED
+
+        body = c.create_text(0, 0, text=m["text"], width=wrap, font=self._body_font,
+                             fill=body_fg, anchor="nw")
+        b = c.bbox(body)
+        body_w, body_h = b[2] - b[0], b[3] - b[1]
+
+        time_id = c.create_text(0, 0, text=m["time"], font=self._time_font,
+                                fill=time_fg, anchor="ne")
+        t = c.bbox(time_id)
+        time_w = t[2] - t[0]
+
+        header_h = self._name_font.metrics("linespace")
+        name_id = None
+        header_w = time_w
+        if not mine:
+            name_id = c.create_text(0, 0, text=m["name"], font=self._name_font,
+                                    fill=self._color_for(m["name"]), anchor="nw")
+            n = c.bbox(name_id)
+            header_w = (n[2] - n[0]) + 16 + time_w
+
+        bw = max(body_w, header_w) + 2 * self.PADX
+        bh = self.PADY + header_h + 2 + body_h + self.PADY
+        x1 = cw - self.MARGIN - bw if mine else self.MARGIN
+        y1 = self._y
+
+        bubble = round_rect(c, x1, y1, x1 + bw, y1 + bh, self.RADIUS, fill=fill, outline="")
+        c.tag_lower(bubble)
+        c.coords(body, x1 + self.PADX, y1 + self.PADY + header_h + 2)
+        c.coords(time_id, x1 + bw - self.PADX, y1 + self.PADY)
+        if name_id is not None:
+            c.coords(name_id, x1 + self.PADX, y1 + self.PADY)
+        self._y = y1 + bh + self.GAP
+
+
+# ----------------------------------------------------------------- app ----
 class ChatWindow:
     def __init__(self, root: tk.Tk, host: str, port: int) -> None:
         self.root = root
         self.root.title("IsKonnect")
-        self.root.geometry("900x600")
-        self.root.minsize(700, 450)
+        self.root.geometry("980x660")
+        self.root.minsize(780, 520)
+
+        self.bg = WIN_BG
+        self.card = CARD
+        self.root.configure(bg=self.bg)
 
         self.host = tk.StringVar(value=host)
         self.port = tk.StringVar(value=str(port))
@@ -34,68 +334,153 @@ class ChatWindow:
         self.logged_in = False
         self.current_room: str | None = None
         self.room_names: list[str] = list(ROOMS)
+        self.room_usernames: set[str] = set()
+        self.chat_usernames: set[str] = set()
+        self.user_colors: dict[str, str] = {}
 
+        self._setup_styles()
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(100, self._process_events)
 
+    # ------------------------------------------------------------ styling --
+    def _setup_styles(self) -> None:
+        s = ttk.Style(self.root)
+        s.theme_use("clam")
+        s.configure("Vertical.TScrollbar", background=BORDER, troughcolor=INPUT_BG,
+                    bordercolor=INPUT_BG, lightcolor=BORDER, darkcolor=BORDER,
+                    arrowcolor=MUTED, relief="flat", gripcount=0)
+        s.map("Vertical.TScrollbar", background=[("active", ACCENT)])
+
+    def _label(self, parent: tk.Misc, text: str = "", var: tk.StringVar | None = None,
+               muted: bool = False, size: int = 10, bold: bool = False) -> tk.Label:
+        return tk.Label(parent, text=text, textvariable=var, bg=self.card,
+                        fg=MUTED if muted else TEXT, anchor="w",
+                        font=(FONT, size, "bold" if bold else "normal"))
+
+    def _panel(self, parent: tk.Misc, **kw) -> RoundedFrame:
+        return RoundedFrame(parent, fill=self.card, outline=BORDER, bg=self.bg, **kw)
+
+    def _well(self, parent: tk.Misc, **kw) -> RoundedFrame:
+        """Inset area for lists / chat."""
+        return RoundedFrame(parent, fill=INPUT_BG, outline=BORDER, bg=self.card,
+                            radius=12, pad=(8, 8), **kw)
+
+    def _make_listbox(self, parent: tk.Misc) -> tk.Listbox:
+        return tk.Listbox(
+            parent, exportselection=False, bg=INPUT_BG, fg=TEXT, bd=0,
+            selectbackground=ROOM_SELECTION_BG, selectforeground=ACCENT_TEXT,
+            activestyle="none",
+            highlightthickness=0, font=(FONT, 10), disabledforeground=DIM_TEXT,
+            relief="flat")
+
+    # ----------------------------------------------------------------- UI --
     def _build_ui(self) -> None:
-        connection = ttk.LabelFrame(self.root, text="Connection")
-        connection.pack(fill="x", padx=10, pady=(10, 5))
+        self.root.columnconfigure(1, weight=1)
+        self.root.rowconfigure(1, weight=1)
 
-        ttk.Label(connection, text="Server").grid(row=0, column=0, padx=(8, 4), pady=8)
-        self.host_entry = ttk.Entry(connection, textvariable=self.host, width=20)
-        self.host_entry.grid(row=0, column=1, padx=4, pady=8)
-        ttk.Label(connection, text="Port").grid(row=0, column=2, padx=(8, 4), pady=8)
-        self.port_entry = ttk.Entry(connection, textvariable=self.port, width=7)
-        self.port_entry.grid(row=0, column=3, padx=4, pady=8)
-        ttk.Label(connection, text="Username").grid(row=0, column=4, padx=(8, 4), pady=8)
-        self.username_entry = ttk.Entry(connection, textvariable=self.username, width=18)
-        self.username_entry.grid(row=0, column=5, padx=4, pady=8)
-        self.connect_button = ttk.Button(connection, text="Connect", command=self.connect)
-        self.connect_button.grid(row=0, column=6, padx=8, pady=8)
-        connection.columnconfigure(7, weight=1)
+        # ---- header / connection
+        header = self._panel(self.root, height=88)
+        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=16, pady=(16, 8))
+        hi = header.inner
+        hi.columnconfigure(1, weight=1)
+        brand = tk.Frame(hi, bg=self.card)
+        brand.grid(row=0, column=0, sticky="w", padx=(6, 0))
+        self._label(brand, "IsKonnect", size=17, bold=True).pack(anchor="w")
+        self._label(brand, "Hobby chat rooms", muted=True, size=9).pack(anchor="w")
 
-        content = ttk.Frame(self.root)
-        content.pack(fill="both", expand=True, padx=10, pady=5)
+        fields = tk.Frame(hi, bg=self.card)
+        fields.grid(row=0, column=2, sticky="e")
+        self.host_entry = self._field(fields, "Server", self.host, 160, 0)
+        self.port_entry = self._field(fields, "Port", self.port, 84, 1)
+        self.username_entry = self._field(fields, "Username", self.username, 160, 2)
+        self.username_entry.bind("<Return>", lambda e: self.connect())
+        self.connect_button = RoundedButton(fields, text="Connect", command=self.connect,
+                                            bg=self.card, kind="green", width=96)
+        self.connect_button.grid(row=1, column=3, padx=(4, 0), pady=(2, 0))
 
-        sidebar = ttk.Frame(content, width=190)
-        sidebar.pack(side="left", fill="y", padx=(0, 8))
-        sidebar.pack_propagate(False)
-        ttk.Label(sidebar, text="Hobby rooms").pack(anchor="w")
-        self.rooms_list = tk.Listbox(sidebar, height=7, exportselection=False)
-        self.rooms_list.pack(fill="x", pady=(4, 6))
+        # ---- sidebar
+        sidebar = self._panel(self.root, width=250)
+        sidebar.grid(row=1, column=0, sticky="ns", padx=(16, 10), pady=8)
+        si = sidebar.inner
+        self._label(si, "HOBBY ROOMS", muted=True, size=8, bold=True).pack(anchor="w")
+        rooms_well = self._well(si, height=150)
+        rooms_well.pack(fill="x", pady=(6, 8))
+        self.rooms_list = self._make_listbox(rooms_well.inner)
+        self.rooms_list.pack(fill="both", expand=True)
+        self.rooms_list.bind("<ButtonRelease-1>", self._on_room_selection)
+        self.rooms_list.bind("<KeyRelease>", self._on_room_selection)
         self.rooms_list.bind("<Double-Button-1>", self._join_on_double_click)
-        self.join_button = ttk.Button(sidebar, text="Join room", command=self.join_room)
-        self.join_button.pack(fill="x", pady=2)
-        self.leave_button = ttk.Button(sidebar, text="Leave room", command=self.leave_room)
-        self.leave_button.pack(fill="x", pady=2)
-        ttk.Label(sidebar, text="Online in this room").pack(anchor="w", pady=(16, 4))
-        self.users_list = tk.Listbox(sidebar, height=10, exportselection=False)
+
+        self.join_button = RoundedButton(si, text="Join room", command=self.join_room,
+                                         bg=self.card, kind="green", height=36)
+        self.join_button.pack(fill="x", pady=3)
+        self.leave_button = RoundedButton(si, text="Leave room", command=self.leave_room,
+                                          bg=self.card, kind="ghost", height=36)
+        self.leave_button.pack(fill="x", pady=3)
+
+        self._label(si, "ONLINE IN THIS ROOM", muted=True, size=8,
+                    bold=True).pack(anchor="w", pady=(16, 0))
+        users_well = self._well(si)
+        users_well.pack(fill="both", expand=True, pady=(6, 0))
+        self.users_list = self._make_listbox(users_well.inner)
         self.users_list.pack(fill="both", expand=True)
 
-        chat = ttk.Frame(content)
-        chat.pack(side="left", fill="both", expand=True)
-        ttk.Label(chat, textvariable=self.room_status).pack(anchor="w", pady=(0, 5))
-        self.chat_log = tk.Text(chat, wrap="word", state="disabled")
-        scrollbar = ttk.Scrollbar(chat, orient="vertical", command=self.chat_log.yview)
-        self.chat_log.configure(yscrollcommand=scrollbar.set)
-        self.chat_log.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        # ---- chat
+        chat = self._panel(self.root)
+        chat.grid(row=1, column=1, sticky="nsew", padx=(0, 16), pady=8)
+        ci = chat.inner
+        self._label(ci, var=self.room_status, size=11, bold=True).pack(
+            anchor="w", padx=4, pady=(0, 8))
+        log_well = self._well(ci)
+        log_well.pack(fill="both", expand=True)
+        self.chat_view = ChatView(
+            log_well.inner, color_for=lambda name: self.user_colors.get(name, ACCENT))
+        self.chat_view.pack(fill="both", expand=True)
 
-        composer = ttk.Frame(self.root)
-        composer.pack(fill="x", padx=10, pady=5)
+        # ---- composer
+        connection_status = tk.Frame(self.root, bg=self.bg)
+        connection_status.grid(row=2, column=0, sticky="w", padx=(16, 10), pady=8)
+        connection_status.columnconfigure(1, weight=1)
+        self.connection_indicator = tk.Label(
+            connection_status, text="●", fg=ACCENT, bg=self.bg, font=(FONT, 8))
+        self.connection_indicator.grid(row=0, column=0, sticky="w")
+        tk.Label(connection_status, textvariable=self.status, fg=MUTED, bg=self.bg,
+                 anchor="w", font=(FONT, 9), wraplength=230, justify="left").grid(
+                     row=0, column=1, sticky="w", padx=6)
+        self.status.trace_add("write", self._update_connection_indicator)
+        self._update_connection_indicator()
+        composer = tk.Frame(self.root, bg=self.bg)
+        composer.grid(row=2, column=1, sticky="ew", padx=(0, 16), pady=8)
+        composer.columnconfigure(0, weight=1)
         self.message = tk.StringVar()
-        self.message_entry = ttk.Entry(composer, textvariable=self.message)
-        self.message_entry.pack(side="left", fill="x", expand=True)
+        message_box = RoundedEntry(composer, textvariable=self.message, bg=self.bg,
+                                   height=42)
+        message_box.grid(row=0, column=0, sticky="ew")
+        self.message_entry = message_box.entry
+        self.message_placeholder = "Enter message..."
+        self.message_placeholder_active = True
+        self.message.set(self.message_placeholder)
+        self.message_entry.configure(fg=DIM_TEXT)
+        self.message_entry.bind("<FocusIn>", self._clear_message_placeholder, add="+")
+        self.message_entry.bind("<FocusOut>", self._show_message_placeholder, add="+")
         self.message_entry.bind("<Return>", self._send_on_return)
-        self.send_button = ttk.Button(composer, text="Send", command=self.send_chat)
-        self.send_button.pack(side="left", padx=(6, 0))
+        self.send_button = RoundedButton(composer, text="Send", command=self.send_chat,
+                                         bg=self.bg, kind="green", width=92, height=42)
+        self.send_button.grid(row=0, column=1, padx=(8, 0))
 
-        ttk.Label(self.root, textvariable=self.status, anchor="w").pack(
-            fill="x", padx=10, pady=(2, 8))
         self._set_room_controls(False)
+        self._set_chat_enabled(False)
 
+    def _field(self, parent: tk.Frame, caption: str, var: tk.StringVar, width: int,
+               column: int) -> tk.Entry:
+        self._label(parent, caption, muted=True, size=9).grid(row=0, column=column,
+                                                              sticky="w", padx=(0, 8))
+        box = RoundedEntry(parent, textvariable=var, bg=self.card, width=width)
+        box.grid(row=1, column=column, padx=(0, 8), pady=(2, 0))
+        return box.entry
+
+    # ----------------------------------------------------- networking/logic --
     def connect(self) -> None:
         if self.connected:
             name = self.username.get().strip()
@@ -190,7 +575,11 @@ class ChatWindow:
                 return
             self._clear_chat()
             self.current_room = room
-            self.room_status.set(f"{room} | {message['history']} previous messages")
+            self.status.set(f"Connected in {room}")
+            self.rooms_list.selection_clear(0, tk.END)
+            self._set_room_controls(self.logged_in)
+            self._highlight_current_room()
+            self.room_status.set(f"{room}  ·  {message['history']} previous messages")
             self._update_users(message["users"])
             self._update_room_count(room, len(message["users"]))
             self._set_chat_enabled(True)
@@ -219,9 +608,11 @@ class ChatWindow:
             for room in rooms:
                 name = room["name"]
                 self.room_names.append(name)
-                self.rooms_list.insert(tk.END, f"{name} ({room['count']} online)")
+                self.rooms_list.insert(tk.END, f"  {name}  ({room['count']} online)")
+            self._highlight_current_room()
         finally:
             self.rooms_list.configure(state=state)
+        self._set_room_controls(self.logged_in)
 
     def _update_room_count(self, room: str, count: int) -> None:
         try:
@@ -234,34 +625,69 @@ class ChatWindow:
         self.rooms_list.configure(state="normal")
         try:
             self.rooms_list.delete(index)
-            self.rooms_list.insert(index, f"{room} ({count} online)")
+            self.rooms_list.insert(index, f"  {room}  ({count} online)")
             if selected:
                 self.rooms_list.selection_set(index)
+            self._highlight_current_room()
         finally:
             self.rooms_list.configure(state=state)
 
+    def _highlight_current_room(self) -> None:
+        for index, room in enumerate(self.room_names):
+            active = room == self.current_room
+            self.rooms_list.itemconfig(
+                index,
+                background=JOINED_ROOM_BG if active else INPUT_BG,
+                foreground=JOINED_ROOM_FG if active else TEXT)
+
     def _update_users(self, users: list[str]) -> None:
+        self.room_usernames = set(users)
+        self._refresh_user_colors()
         self.users_list.delete(0, tk.END)
-        for username in users:
-            self.users_list.insert(tk.END, username)
+        for index, username in enumerate(users):
+            self.users_list.insert(tk.END, f"  ● {username}")
+            self.users_list.itemconfig(index, foreground=self.user_colors[username])
+
+    def _refresh_user_colors(self) -> None:
+        active = sorted(self.room_usernames, key=str.casefold)
+        historical = sorted(self.chat_usernames - self.room_usernames, key=str.casefold)
+        self.user_colors = {}
+        used: set[str] = set()
+        for name in active + historical:
+            color = _user_color(name, used)
+            used.add(color)
+            self.user_colors[name] = color
+        if hasattr(self, "chat_view"):
+            self.chat_view.refresh()
+
+    def _note_user(self, name: str) -> None:
+        if name not in self.chat_usernames:
+            self.chat_usernames.add(name)
+            self._refresh_user_colors()
 
     def _append_chat(self, message: dict) -> None:
         timestamp = time.strftime("%H:%M", time.localtime(message["ts"]))
-        history = " (history)" if message.get("history") else ""
-        self.chat_log.configure(state="normal")
-        self.chat_log.insert(
-            tk.END, f"[{timestamp}] {message['username']}{history}: {message['text']}\n")
-        self.chat_log.configure(state="disabled")
-        self.chat_log.see(tk.END)
+        name = message["username"]
+        self._note_user(name)
+        self.chat_view.add(name, message["text"], timestamp,
+                           mine=name == self.username.get())
 
     def _clear_chat(self) -> None:
-        self.chat_log.configure(state="normal")
-        self.chat_log.delete("1.0", tk.END)
-        self.chat_log.configure(state="disabled")
+        self.chat_view.clear()
+        self.chat_usernames.clear()
+        self.user_colors.clear()
 
     def _set_room_controls(self, enabled: bool) -> None:
         state = "normal" if enabled else "disabled"
-        self.join_button.configure(state=state)
+        joined = self.current_room is not None
+        selection = self.rooms_list.curselection()
+        selected_room = (
+            self.room_names[selection[0]]
+            if selection and selection[0] < len(self.room_names) else None)
+        show_joined = joined and selected_room in (None, self.current_room)
+        self.join_button.configure(
+            text="Joined" if show_joined else "Join room",
+            state="disabled" if show_joined or not enabled else "normal")
         self.leave_button.configure(state=state)
         self.rooms_list.configure(state=state)
 
@@ -275,8 +701,13 @@ class ChatWindow:
         if not self.logged_in or not selection:
             return
         room = self.room_names[selection[0]]
+        if room == self.current_room:
+            return
         if self._send({"type": "join", "room": room}):
             self.status.set(f"Joining {room}...")
+
+    def _on_room_selection(self, event: tk.Event) -> None:
+        self.root.after_idle(lambda: self._set_room_controls(self.logged_in))
 
     def _join_on_double_click(self, event: tk.Event) -> None:
         if event.widget is self.rooms_list:
@@ -287,23 +718,49 @@ class ChatWindow:
             self.send_chat()
         return "break"
 
+    def _clear_message_placeholder(self, event: tk.Event) -> None:
+        if self.message_placeholder_active:
+            self.message.set("")
+            self.message_entry.configure(fg=TEXT)
+            self.message_placeholder_active = False
+
+    def _show_message_placeholder(self, event: tk.Event) -> None:
+        if not self.message.get():
+            self.message.set(self.message_placeholder)
+            self.message_entry.configure(fg=DIM_TEXT)
+            self.message_placeholder_active = True
+
+    def _update_connection_indicator(self, *_args: str) -> None:
+        status = self.status.get()
+        if not status:
+            self.connection_indicator.grid_remove()
+            return
+        self.connection_indicator.configure(
+            fg=GREEN if status.startswith("Connected") else ACCENT)
+        self.connection_indicator.grid()
+
     def leave_room(self) -> None:
         if self.current_room is not None and self._send({"type": "leave"}):
             self.current_room = None
+            self._highlight_current_room()
+            self._set_room_controls(self.logged_in)
+            self.status.set("")
             self.room_status.set("Choose a room to start chatting.")
             self._update_users([])
             self._set_chat_enabled(False)
 
     def send_chat(self) -> None:
         text = self.message.get().strip()
-        if text and self.current_room is not None and self._send(
-                {"type": "chat", "text": text}):
+        if (text and not self.message_placeholder_active
+                and self.current_room is not None
+                and self._send({"type": "chat", "text": text})):
             self.message.set("")
 
     def _disconnect(self, reason: str) -> None:
         self.connected = False
         self.logged_in = False
         self.current_room = None
+        self._highlight_current_room()
         sock, self.sock = self.sock, None
         self.reader = None
         if sock is not None:
