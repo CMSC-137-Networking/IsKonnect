@@ -309,6 +309,8 @@ class ChatServer:
         elif kind == "pong":
             pass
         elif kind == "quit":
+            if client.username is not None:
+                log.info("logged out: %s", client.username)
             return False
         else:
             client.send(error_frame("unknown_type", "Unknown message type"))
@@ -420,8 +422,11 @@ class ChatServer:
         room = client.room
         if room is None:
             return
+        username = client.username
         room.members.discard(client)
         client.room = None
+        if username is not None:
+            log.info("%s left %s", username, room.name)
         self._broadcast(room, {
             "type": "user_left", "room": room.name,
             "username": client.username, "users": room.usernames()})

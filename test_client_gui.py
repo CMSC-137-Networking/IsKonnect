@@ -50,6 +50,40 @@ class RoomSwitchTests(unittest.TestCase):
         client._send.assert_called_once_with({"type": "join", "room": "Music"})
         client.status.set.assert_called_once_with("Joining Music...")
 
+    def test_cancel_leave_room_does_not_send_leave(self):
+        client = ChatWindow.__new__(ChatWindow)
+        client.current_room = "Gaming Hub"
+        client._confirm_dialog = Mock(return_value=False)
+        client._send = Mock(return_value=True)
+
+        client.leave_room()
+
+        client._send.assert_not_called()
+        client._confirm_dialog.assert_called_once()
+
+    def test_confirm_leave_room_returns_to_room_selection(self):
+        client = ChatWindow.__new__(ChatWindow)
+        client.current_room = "Gaming Hub"
+        client.username = SimpleNamespace(get=Mock(return_value="alice"))
+        client.status = SimpleNamespace(set=Mock())
+        client.room_desc = SimpleNamespace(set=Mock())
+        client._confirm_dialog = Mock(return_value=True)
+        client._send = Mock(return_value=True)
+        client._highlight_current_room = Mock()
+        client._set_room_header = Mock()
+        client._update_users = Mock()
+        client._set_chat_enabled = Mock()
+        client._show_screen = Mock()
+
+        client.leave_room()
+
+        client._send.assert_has_calls([
+            unittest.mock.call({"type": "leave"}),
+            unittest.mock.call({"type": "rooms"}),
+        ])
+        client.status.set.assert_called_once_with(
+            "You left 🎮 Gaming Hub. Choose another room.")
+
 
 if __name__ == "__main__":
     unittest.main()

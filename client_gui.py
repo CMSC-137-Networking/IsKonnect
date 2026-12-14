@@ -497,6 +497,54 @@ class ChatWindow:
         return RoundedFrame(parent, fill=fill if fill is not None else self.card,
                             outline=BORDER, bg=self.bg, **kw)
 
+    def _confirm_dialog(self, *, title: str, heading: str, message: str,
+                        confirm_text: str, confirm_kind: str = "accent") -> bool:
+        result = {"confirmed": False}
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.configure(bg=CARD)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        card = RoundedFrame(dialog, fill=CARD, outline=CARD, bg=CARD,
+                            radius=18, pad=(24, 20), width=390, height=220)
+        card.pack(fill="both", expand=True)
+
+        tk.Label(card.inner, text=heading, bg=self.card, fg=TEXT,
+                 font=(FONT, 15, "bold"), justify="center",
+                 anchor="center").pack(fill="x", pady=(30, 0))
+        tk.Label(card.inner, text=message, bg=self.card, fg=MUTED,
+                 font=(FONT, 10), wraplength=330, justify="center",
+                 anchor="center").pack(fill="x", pady=(8, 14))
+
+        def confirm() -> None:
+            result["confirmed"] = True
+            dialog.destroy()
+
+        def cancel() -> None:
+            dialog.destroy()
+
+        buttons = tk.Frame(card.inner, bg=self.card)
+        buttons.pack(fill="x", pady=(10, 0))
+        RoundedButton(buttons, text="Cancel", command=cancel, bg=self.card,
+                      kind="ghost", width=120, height=38).pack(side="left", expand=True)
+        RoundedButton(buttons, text=confirm_text, command=confirm, bg=self.card,
+                      kind=confirm_kind, width=120, height=38).pack(
+                          side="right", expand=True, padx=(10, 0))
+
+        dialog.protocol("WM_DELETE_WINDOW", cancel)
+        dialog.bind("<Escape>", lambda event: cancel())
+        dialog.update_idletasks()
+        width = dialog.winfo_width()
+        height = dialog.winfo_height()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - height) // 2
+        dialog.geometry(f"+{x}+{y}")
+        dialog.focus_set()
+        dialog.wait_window()
+        return result["confirmed"]
+
     def _well(self, parent: tk.Misc, **kw) -> RoundedFrame:
         """Inset area for lists / chat."""
         return RoundedFrame(parent, fill=INPUT_BG, outline=BORDER, bg=self.card,
@@ -1005,10 +1053,20 @@ class ChatWindow:
             dot.configure(text="●" if status else "", fg=color)
 
     def leave_room(self) -> None:
-        if self.current_room is not None and self._send({"type": "leave"}):
+        if self.current_room is None:
+            return
+        room = self.current_room
+        if not self._confirm_dialog(
+            title="Leave room",
+            heading=f"Leave {_room_label(room)}?",
+            message="You will exit this room and return to room selection.",
+            confirm_text="Leave room",
+            confirm_kind="yellow"):
+            return
+        if self._send({"type": "leave"}):
             self.current_room = None
             self._highlight_current_room()
-            self.status.set(f"Logged in as {self.username.get()}. Join a room to chat.")
+            self.status.set(f"You left {_room_label(room)}. Choose another room.")
             self._set_room_header(None)
             self.room_desc.set("")
             self._update_users([])
@@ -1019,7 +1077,12 @@ class ChatWindow:
     def logout(self) -> None:
         if not self.connected:
             return
-        if not messagebox.askyesno("Log out", "Are you sure you want to log out?"):
+        if not self._confirm_dialog(
+            title="Log out",
+            heading="Log out of IsKonnect?",
+            message="You will disconnect from the server and return to the login screen.",
+            confirm_text="Log out",
+            confirm_kind="yellow"):
             return
         self._send({"type": "quit"})
         self._disconnect("")                      #close socket and reset UI
@@ -1066,8 +1129,12 @@ class ChatWindow:
         self._show_screen("connect")
 
     def close(self) -> None:
-        if self.logged_in and not messagebox.askyesno(
-            "Quit", "Log out and close IsKonnect?"):
+        if self.logged_in and not self._confirm_dialog(
+            title="Quit IsKonnect",
+            heading="Log out and close IsKonnect?",
+            message="Your current chat session will end.",
+            confirm_text="Quit",
+            confirm_kind="yellow"):
             return
         if self.sock is not None:
             self._send({"type": "quit"})
