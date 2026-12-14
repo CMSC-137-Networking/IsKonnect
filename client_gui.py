@@ -14,9 +14,16 @@ import tkinter.font as tkfont
 from tkinter import messagebox, ttk
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageOps, ImageTk
 from protocol import (DEFAULT_PORT, MAX_TEXT_CHARS, ROOMS, USERNAME_PATTERN,
                       ProtocolError, encode_frame, read_frame)
+
+try:
+    from PIL import Image, ImageDraw, ImageOps, ImageTk
+except ModuleNotFoundError as error:
+    if error.name != "PIL":
+        raise
+    Image = None
+
 # ---------------------------------------------------------------- theme ----
 # Palette: Lavender #A587FF, Sage green #B8CDB5, Cream #FFF4E6, Dark plum gray #554C63
 WIN_BG = "#121212"        # window (dark plum gray)
@@ -222,12 +229,19 @@ class RoundedButton(tk.Canvas):
 
 # ------------------------------------------------------- room artwork ----
 class RoomBanner(tk.Canvas):
-    image_ref: ImageTk.PhotoImage
+    image_ref: ImageTk.PhotoImage | tk.PhotoImage
 
 
-def draw_room_image(canvas: RoomBanner, image: Image.Image | None,
+def draw_room_image(canvas: RoomBanner, image: Image.Image | tk.PhotoImage | None,
                     width: int, height: int, corner_radius: int) -> None:
     if image is None or width < 1 or height < 1:
+        return
+    if isinstance(image, tk.PhotoImage):
+        # Tk supports integer scaling. Center the image and let the canvas crop it.
+        scale = max(1, min(image.width() // width, image.height() // height))
+        canvas.image_ref = image.subsample(scale)
+        canvas.delete("all")
+        canvas.create_image(width // 2, height // 2, image=canvas.image_ref)
         return
     fitted_image = ImageOps.fit(
         image, (width, height), method=Image.Resampling.LANCZOS)
@@ -422,11 +436,15 @@ class ChatWindow:
         self.user_colors: dict[str, str] = {}
         self.room_counts: dict[str, int] = {}
         self.room_list_items: list[tk.Label] = []
-        self.room_art: dict[str, Image.Image] = {}
+        self.room_art: dict[str, Image.Image | tk.PhotoImage] = {}
         image_dir = Path(__file__).resolve().parent / "images"
         for room_name, filename in ROOM_IMAGE_FILES.items():
-            with Image.open(image_dir / filename) as image:
-                self.room_art[room_name] = image.convert("RGB")
+            path = image_dir / filename
+            if Image is None:
+                self.room_art[room_name] = tk.PhotoImage(master=root, file=str(path))
+            else:
+                with Image.open(path) as image:
+                    self.room_art[room_name] = image.convert("RGB")
         self.room_desc = tk.StringVar()
         self.users_title = tk.StringVar(value="ONLINE · 0")
         self.screens: dict[str, tk.Frame] = {}
