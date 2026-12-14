@@ -1,8 +1,21 @@
+import subprocess
+import sys
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from client_gui import ChatWindow, _room_label, _user_color
+
+
+class StartupTests(unittest.TestCase):
+    def test_gui_imports_without_pillow(self):
+        # Ignore site-packages so the test also covers machines without Pillow.
+        subprocess.run(
+            [sys.executable, "-S", "-c", "import client_gui"],
+            cwd=Path(__file__).resolve().parent,
+            check=True,
+        )
 
 
 class UserColorTests(unittest.TestCase):
