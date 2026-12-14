@@ -8,6 +8,7 @@ usage: python client_cli.py [host] [port]
 commands: /join <number or room name>   /leave   /rooms   /quit   (anything else = chat)
 '''
 
+from csv import reader
 import socket
 import sys
 import threading
@@ -36,20 +37,24 @@ def show(msg: dict) -> None:
     else:
         print(msg)
 
+send_lock = threading.Lock()
 
-def receive_loop(reader) -> None:
+def receive_loop(sock: socket.socket, reader) -> None:
     try:
         while True:
             msg = read_frame(reader)
             if msg is None:
                 break
+            if msg.get("type") == "ping":
+                send_message(sock, {"type": "pong"})
+                continue
             show(msg)
     except (ProtocolError, OSError):
         pass
     print("-- disconnected")
     sys.stdout.flush()
     import os
-    os._exit(0)          # unblock the input() in the main thread
+    os._exit(0)
 
 def send_message(sock: socket.socket, message: dict) -> bool:
     try:
@@ -57,7 +62,8 @@ def send_message(sock: socket.socket, message: dict) -> bool:
     except ProtocolError as error:
         print(f"!! {error}")
         return False
-    sock.sendall(frame)
+    with send_lock:
+        sock.sendall(frame)
     return True
 
 def main() -> None:
@@ -79,7 +85,7 @@ def main() -> None:
             break
         show(reply)
 
-    threading.Thread(target=receive_loop, args=(reader,), daemon=True).start()
+    threading.Thread(target=receive_loop, args=(sock, reader), daemon=True).start()
     print("Type /join 1 to enter a room. /leave, /rooms, /quit also work.")
     try:
         for line in sys.stdin:

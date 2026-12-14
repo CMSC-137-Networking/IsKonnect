@@ -41,6 +41,8 @@ HISTORY_LIMIT = 50       # messages remembered per room
 OUTBOX_SIZE = 256        # frames queued per client before it is dropped
 LOGIN_TIMEOUT = 30.0     # seconds a new connection has to log in
 FLUSH_TIMEOUT = 2.0      # seconds to deliver queued frames when closing
+PING_INTERVAL = 20.0     # seconds between heartbeat pings
+IDLE_TIMEOUT = 60.0      # drop a logged-in client silent for this long
 RATE_WINDOW = 5.0        # flood control: at most RATE_MAX chats ...
 RATE_MAX = 10            # ... per RATE_WINDOW seconds, per user
 
@@ -78,6 +80,7 @@ class Client:
         self.username: Optional[str] = None   # changed only under server lock
         self.room: Optional[Room] = None      # changed only under server lock
         self.closed = False
+        self.last_seen = time.monotonic()
         self._chat_times: deque[float] = deque()
 
     @property
@@ -154,6 +157,7 @@ class ChatServer:
 
     def serve_forever(self) -> None:
         log.info("Listening on %s:%d", *self.listener.getsockname()[:2])
+        threading.Thread(target=self._heartbeat_loop, daemon=True).start()
         try:
             while not self._stop.is_set():
                 try:
@@ -169,13 +173,40 @@ class ChatServer:
                 self._accept(conn, addr)
         finally:
             self.listener.close()
-            with self.lock:
-                clients = list(self.clients)
-            for client in clients:
-                client.kill()
+            self._notify_shutdown()
 
     def shutdown(self) -> None:
         self._stop.set()
+
+    def _notify_shutdown(self) -> None:
+        """Tell every client we are stopping, let the message flush, then disconnect."""
+        with self.lock:
+            clients = list(self.clients)
+        notice = error_frame("shutdown", "Server is shutting down")
+        for client in clients:
+            client.send(notice)
+            try:
+                client.outbox.put_nowait(None)
+            except queue.Full:
+                pass
+        deadline = time.monotonic() + FLUSH_TIMEOUT
+        for client in clients:
+            if client.writer.is_alive():
+                client.writer.join(timeout=max(0.0, deadline - time.monotonic()))
+            client.kill()
+
+    def _heartbeat_loop(self) -> None:
+        ping = encode_frame({"type": "ping"})
+        while not self._stop.wait(PING_INTERVAL):
+            now = time.monotonic()
+            with self.lock:
+                clients = [c for c in self.clients if c.username is not None]
+            for client in clients:
+                if now - client.last_seen > IDLE_TIMEOUT:
+                    log.info("%s timed out (no response)", client.label)
+                    self._drop(client)
+                else:
+                    client.send(ping)
 
     def _accept(self, conn: socket.socket, addr: Any) -> None:
         try:
@@ -222,6 +253,7 @@ class ChatServer:
                     break
                 if message is None:
                     break
+                client.last_seen = time.monotonic()
                 if not self._dispatch(client, message):
                     break
         except Exception:
@@ -232,10 +264,20 @@ class ChatServer:
             client.close()
             log.info("disconnected: %s", client.label)
 
+    def _drop(self, client: Client) -> None:
+        """Disconnect a client now and free its name and room immediately.
+
+        kill() closes the connection, but on some systems (Windows) that does not
+        wake the thread blocked reading from it, so we clean up here instead of
+        waiting for that thread. _remove() is safe to run twice.
+        """
+        client.kill()
+        self._remove(client)
+        
     def _login_timeout(self, client: Client) -> None:
         if client.username is None:
             log.info("login timeout: %s", client.addr)
-            client.kill()
+            self._drop(client)
 
     def _remove(self, client: Client) -> None:
         with self.lock:
@@ -264,6 +306,8 @@ class ChatServer:
             self._on_chat(client, message)
         elif kind == "rooms":
             self._on_rooms(client)
+        elif kind == "pong":
+            pass
         elif kind == "quit":
             return False
         else:

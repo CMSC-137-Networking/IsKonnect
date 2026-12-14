@@ -15,8 +15,8 @@ from tkinter import messagebox, ttk
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
-from protocol import DEFAULT_PORT, ROOMS, ProtocolError, encode_frame, read_frame
-
+from protocol import (DEFAULT_PORT, MAX_TEXT_CHARS, ROOMS, USERNAME_PATTERN,
+                      ProtocolError, encode_frame, read_frame)
 # ---------------------------------------------------------------- theme ----
 # Palette: Lavender #A587FF, Sage green #B8CDB5, Cream #FFF4E6, Dark plum gray #554C63
 WIN_BG = "#121212"        # window (dark plum gray)
@@ -281,6 +281,15 @@ class ChatView(tk.Frame):
         if stick:
             self.canvas.yview_moveto(1)
 
+    def add_system(self, text: str) -> None:
+        message = {"system": True, "text": text}
+        stick = self._at_bottom()
+        self._messages.append(message)
+        self._draw(message)
+        self._finish()
+        if stick:
+            self.canvas.yview_moveto(1)
+
     def clear(self) -> None:
         self._messages.clear()
         self.canvas.delete("all")
@@ -330,6 +339,13 @@ class ChatView(tk.Frame):
 
     def _draw(self, m: dict) -> None:
         c = self.canvas
+        if m.get("system"):
+            cw = max(self._width, 320)
+            item = c.create_text(cw / 2, self._y, text=m["text"], width=int(cw * 0.8),
+                                font=self._time_font, fill=DIM_TEXT,
+                                anchor="n", justify="center")
+            self._y = c.bbox(item)[3] + self.GAP
+            return
         cw = max(self._width, 320)
         wrap = max(80, int((cw - 2 * self.MARGIN) * 0.72) - 2 * self.PADX)
         mine = m["mine"]
@@ -395,6 +411,8 @@ class ChatWindow:
         self.reader = None
         self.events: queue.Queue[tuple[str, object]] = queue.Queue()
         self.send_lock = threading.Lock()
+        self.connecting = False
+        self.shutdown_reason = ""
         self.connected = False
         self.logged_in = False
         self.current_room: str | None = None
@@ -419,6 +437,15 @@ class ChatWindow:
         self._build_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.close)
         self.root.after(100, self._process_events)
+
+    def _valid_username(self) -> str | None:
+        name = self.username.get().strip()
+        if not USERNAME_PATTERN.fullmatch(name):
+            messagebox.showwarning(
+                "Invalid username",
+                "Username must be 3-16 characters: letters, numbers, _ . -")
+            return None
+        return name
 
     # ------------------------------------------------------------ styling --
     def _setup_styles(self) -> None:
@@ -538,6 +565,10 @@ class ChatWindow:
     # ---- screen 2: room selection
     def _build_rooms_screen(self, parent: tk.Frame) -> None:
         bar = self._top_bar(parent)
+        self.logout_button_rooms = RoundedButton(
+            bar, text="Log out", command=self.logout,
+            bg=self.card, kind="ghost", width=100, height=32)
+        self.logout_button_rooms.pack(side="right", padx=(8, 0))
         self._status_row(bar, self.card, wrap=420).pack(side="right")
         body = tk.Frame(parent, bg=self.bg)
         body.pack(fill="both", expand=True, padx=24, pady=(10, 24))
@@ -582,11 +613,15 @@ class ChatWindow:
     # ---- screen 3: chat room
     def _build_chat_screen(self, parent: tk.Frame) -> None:
         bar = self._top_bar(parent, padx=4, pady=(4, 4))
+        self.logout_button_chat = RoundedButton(
+            bar, text="Log out", command=self.logout,
+            bg=self.card, kind="ghost", width=100, height=32)
+        self.logout_button_chat.pack(side="right", padx=(8, 0))
         self.leave_button = RoundedButton(bar, text="Leave room", command=self.leave_room,
-                                          bg=self.card, kind="ghost", width=110, height=32)
+                                        bg=self.card, kind="ghost", width=110, height=32)
         self.leave_button.pack(side="right")
         self._status_row(bar, self.card, wrap=420).pack(side="right", padx=(0, 4))
-
+        
         body = tk.Frame(parent, bg=self.bg)
         body.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         body.columnconfigure(1, weight=1)
@@ -634,6 +669,10 @@ class ChatWindow:
                                    height=42)
         message_box.grid(row=0, column=0, sticky="ew")
         self.message_entry = message_box.entry
+        def _limit(proposed: str) -> bool:
+            return len(proposed) <= MAX_TEXT_CHARS or proposed == self.message_placeholder
+        self.message_entry.configure(validate="key",
+                                    validatecommand=(self.root.register(_limit), "%P"))
         self.message_placeholder = "Enter message..."
         self.message_placeholder_active = True
         self.message.set(self.message_placeholder)
@@ -660,48 +699,80 @@ class ChatWindow:
 
 
     def connect(self) -> None:
+        name = self._valid_username()
+        if name is None:
+            return
         if self.connected:
-            name = self.username.get().strip()
-            if not name:
-                messagebox.showwarning("Username required", "Enter a username to log in.")
-                return
             if self._send({"type": "login", "username": name}):
                 self.status.set("Logging in...")
+            return
+
+        if self.connecting:
             return
 
         try:
             port = int(self.port.get())
             if not 1 <= port <= 65535:
                 raise ValueError
-            sock = socket.create_connection((self.host.get().strip(), port), timeout=5)
+        except ValueError:
+            messagebox.showerror("Invalid port", "Port must be a number from 1 to 65535.")
+            return
+
+        host = self.host.get().strip()
+        self.connecting = True
+        self.connect_button.configure(state="disabled")
+        self.status.set(f"Connecting to {host}:{port}...")
+        threading.Thread(target=self._connect_worker, args=(host, port), daemon=True).start()
+
+    def _connect_worker(self, host: str, port: int) -> None:
+        try:
+            sock = socket.create_connection((host, port), timeout=5)
             sock.settimeout(None)
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             reader = sock.makefile("rb")
-        except (OSError, ValueError) as error:
-            messagebox.showerror("Connection failed", str(error))
-            return
+        except ConnectionRefusedError:
+            self.events.put(("connect_failed",
+                "Could not reach the server. Check that it is running and that the IP and port are correct."))
+        except OSError as error:
+            self.events.put(("connect_failed", str(error)))
+        else:
+            self.events.put(("connected", (sock, reader, host, port)))
 
+    def _on_connected(self, sock, reader, host: str, port: int) -> None:
+        self.connecting = False
         self.sock = sock
         self.reader = reader
         self.connected = True
-        self.connect_button.configure(text="Log in")
+        self.connect_button.configure(state="normal", text="Log in")
         self.host_entry.configure(state="disabled")
         self.port_entry.configure(state="disabled")
-        self.status.set(f"Connected to {self.host.get()}:{port}. Logging in...")
+        self.status.set(f"Connected to {host}:{port}. Logging in...")
         threading.Thread(target=self._receive_loop, daemon=True).start()
-        self.connect()
+        self.connect()                           # sends the login
+
+    def _on_connect_failed(self, text: str) -> None:
+        self.connecting = False
+        self.connect_button.configure(state="normal", text="Connect")
+        self.status.set("Could not connect.")
+        messagebox.showerror("Connection failed", text)
 
     def _receive_loop(self) -> None:
         reader = self.reader
         try:
             while reader is not None:
                 message = read_frame(reader)
+                if reader is not self.reader:
+                    return
                 if message is None:
                     self.events.put(("disconnected", "The server closed the connection."))
                     return
+                if message.get("type") == "ping":
+                    self._send({"type": "pong"})
+                    continue
                 self.events.put(("message", message))
         except (OSError, ProtocolError) as error:
-            self.events.put(("disconnected", str(error)))
+            if reader is self.reader:                   # only report the current connection
+                self.events.put(("disconnected", str(error)))
         finally:
             if reader is not None:
                 reader.close()
@@ -725,10 +796,17 @@ class ChatWindow:
                 event, payload = self.events.get_nowait()
             except queue.Empty:
                 break
-            if event == "message":
-                self._handle_message(payload)
-            else:
-                self._disconnect(str(payload))
+            try:
+                if event == "message":
+                    self._handle_message(payload)
+                elif event == "connected":
+                    self._on_connected(*payload)
+                elif event == "connect_failed":
+                    self._on_connect_failed(str(payload))
+                else:
+                    self._disconnect(str(payload))
+            except Exception as error:
+                self.status.set(f"Client error: {error}")
         if self.root.winfo_exists():
             self.root.after(100, self._process_events)
 
@@ -770,8 +848,15 @@ class ChatWindow:
             self._update_room_count(message["room"], len(message["users"]))
             verb = "joined" if kind == "user_joined" else "left"
             self.status.set(f"{message['username']} {verb} {message['room']}.")
+            if message["room"] == self.current_room:
+                self.chat_view.add_system(f"{message['username']} {verb} the room")
         elif kind == "error":
-            self.status.set(message.get("message", "The request was rejected."))
+            text = message.get("message", "The request was rejected.")
+            if message.get("code") == "shutdown":
+                self.shutdown_reason = text
+            self.status.set(text)
+            if self.current_room is not None:
+                self.chat_view.add_system(f"⚠ {text}")
             if not self.logged_in:
                 self.username_entry.configure(state="normal")
                 self.connect_button.configure(state="normal", text="Log in")
@@ -870,6 +955,12 @@ class ChatWindow:
     def join_room(self, room: str) -> None:
         if not self.logged_in or room == self.current_room:
             return
+        if self.current_room is not None:
+            if not messagebox.askyesno(
+                    "Switch rooms",
+                    f"You are in {self.current_room}.\n"
+                    f"Are you sure you want to switch to {room}?"):
+                return
         if self._send({"type": "join", "room": room}):
             self.status.set(f"Joining {room}...")
 
@@ -908,14 +999,29 @@ class ChatWindow:
             self._show_screen("rooms")
             self._send({"type": "rooms"})
 
+    def logout(self) -> None:
+        if not self.connected:
+            return
+        if not messagebox.askyesno("Log out", "Are you sure you want to log out?"):
+            return
+        self._send({"type": "quit"})
+        self._disconnect("")                      #close socket and reset UI
+        self.status.set("You have been logged out.")
+
     def send_chat(self) -> None:
         text = self.message.get().strip()
-        if (text and not self.message_placeholder_active
-                and self.current_room is not None
-                and self._send({"type": "chat", "text": text})):
+        if self.message_placeholder_active or not text or self.current_room is None:
+            return
+        if len(text) > MAX_TEXT_CHARS:
+            self.status.set(
+                f"Message too long ({len(text)}/{MAX_TEXT_CHARS} characters). Please shorten it.")
+            return
+        if self._send({"type": "chat", "text": text}):
             self.message.set("")
-
+    
     def _disconnect(self, reason: str) -> None:
+        reason = self.shutdown_reason or reason
+        self.shutdown_reason = ""
         self.connected = False
         self.logged_in = False
         self.current_room = None
@@ -943,6 +1049,9 @@ class ChatWindow:
         self._show_screen("connect")
 
     def close(self) -> None:
+        if self.logged_in and not messagebox.askyesno(
+            "Quit", "Log out and close IsKonnect?"):
+            return
         if self.sock is not None:
             self._send({"type": "quit"})
             try:
@@ -952,7 +1061,6 @@ class ChatWindow:
             self.sock.close()
             self.sock = None
         self.root.destroy()
-
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="IsKonnect graphical chat client")
