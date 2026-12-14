@@ -58,6 +58,11 @@ ROOM_IMAGE_FILES = {
     "Music Lounge": "music.png",
     "Book Corner": "book.png",
 }
+ROOM_EMOJIS = {
+    "Gaming Hub": "🎮",
+    "Music Lounge": "🎵",
+    "Book Corner": "📚",
+}
 ROOM_BUTTON_KINDS = {
     "Gaming Hub": "green",
     "Music Lounge": "purple",
@@ -77,6 +82,11 @@ ROOM_CARD_RADIUS = 24
 
 def _rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
+
+
+def _room_label(room: str) -> str:
+    emoji = ROOM_EMOJIS.get(room)
+    return f"{emoji} {room}" if emoji else room
 
 
 def _user_color(name: str, used: set[str]) -> str:
@@ -404,7 +414,6 @@ class ChatWindow:
         self.username = tk.StringVar()
         self.status = tk.StringVar(value="Enter a username and connect to a server.")
         self.room_title = tk.StringVar(value="Choose a room to start chatting.")
-        self.room_history = tk.StringVar()
         self.room_title_label: tk.Label | None = None
 
         self.sock: socket.socket | None = None
@@ -597,13 +606,13 @@ class ChatWindow:
                             ROOM_CARD_RADIUS - 3))
             body = tk.Frame(ci, bg=ROOM_CARD)
             body.pack(fill="both", expand=True, padx=14, pady=14)
-            tk.Label(body, text=name, bg=ROOM_CARD, fg=TEXT, anchor="w",
+            tk.Label(body, text=_room_label(name), bg=ROOM_CARD, fg=TEXT, anchor="w",
                      font=(FONT, 14, "bold")).pack(anchor="w")
             tk.Label(body, text=ROOM_INFO.get(name, ""), bg=ROOM_CARD, fg=ROOM_CARD_TEXT,
                      font=(FONT, 10), wraplength=190, justify="left", anchor="nw").pack(
                          fill="x", pady=(8, 0))
             RoundedButton(
-                body, text=f"Join {name}", command=lambda n=name: self.join_room(n),
+                body, text=f"Join {_room_label(name)}", command=lambda n=name: self.join_room(n),
                 bg=ROOM_CARD, kind=ROOM_BUTTON_KINDS.get(name, "green"), height=40
             ).pack(side="bottom", fill="x")
             tk.Label(body, text=f"● {self.room_counts.get(name, 0)} online", bg=ROOM_CARD,
@@ -651,8 +660,6 @@ class ChatWindow:
         self.room_title_label = self._label(
             room_header, var=self.room_title, size=13, bold=True, bg=CHAT_PANEL_BG)
         self.room_title_label.pack(side="left")
-        self._label(room_header, var=self.room_history, muted=True, size=9,
-                    bg=CHAT_PANEL_BG).pack(side="left", padx=(6, 0))
         self._label(ci, var=self.room_desc, muted=True, size=9, bg=CHAT_PANEL_BG).pack(
             anchor="w", padx=4, pady=(0, 2))
         log_well = self._well(ci)
@@ -833,7 +840,7 @@ class ChatWindow:
             self.current_room = room
             self.status.set(f"Connected in {room}")
             self._highlight_current_room()
-            self._set_room_header(room, message["history"])
+            self._set_room_header(room)
             self.room_desc.set(ROOM_INFO.get(room, ""))
             self._update_users(message["users"])
             self._update_room_count(room, len(message["users"]))
@@ -868,14 +875,12 @@ class ChatWindow:
         self.room_counts = {room["name"]: room["count"] for room in rooms}
         self._refresh_room_views()
 
-    def _set_room_header(self, room: str | None, history: int = 0) -> None:
+    def _set_room_header(self, room: str | None) -> None:
         if room is None:
             self.room_title.set("Choose a room to start chatting.")
-            self.room_history.set("")
             color = TEXT
         else:
-            self.room_title.set(room)
-            self.room_history.set(f"· {history} previous messages")
+            self.room_title.set(_room_label(room))
             color = ROOM_TITLE_COLORS.get(room, TEXT)
         if self.room_title_label is not None:
             self.room_title_label.configure(fg=color)
@@ -886,7 +891,7 @@ class ChatWindow:
         self.room_list_items.clear()
         for name in self.room_names:
             item = tk.Label(
-                self.rooms_list, text=f"  {name}  ({self.room_counts.get(name, 0)})",
+                self.rooms_list, text=f"  {_room_label(name)}  ({self.room_counts.get(name, 0)})",
                 bg=INPUT_BG, fg=TEXT, anchor="w", font=(FONT, 10), padx=8, pady=8,
                 cursor="hand2")
             item.pack(fill="x", pady=(0, 4))
@@ -955,12 +960,6 @@ class ChatWindow:
     def join_room(self, room: str) -> None:
         if not self.logged_in or room == self.current_room:
             return
-        if self.current_room is not None:
-            if not messagebox.askyesno(
-                    "Switch rooms",
-                    f"You are in {self.current_room}.\n"
-                    f"Are you sure you want to switch to {room}?"):
-                return
         if self._send({"type": "join", "room": room}):
             self.status.set(f"Joining {room}...")
 
