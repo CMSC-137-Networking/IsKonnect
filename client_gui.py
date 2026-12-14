@@ -90,6 +90,16 @@ ROOM_CARD_RADIUS = 24
 def _rgb(color: str) -> tuple[int, int, int]:
     return int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16)
 
+def describe_disconnect(error: BaseException) -> str:
+    """Turn a socket error into a message a student can act on."""
+    if isinstance(error, ProtocolError):
+        return "The server sent a message this client could not read."
+    if isinstance(error, TimeoutError):
+        return "The server stopped responding. Check your network and try again."
+    if isinstance(error, (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)):
+        return "The connection was lost. The server may have restarted, or your network dropped."
+    return "The connection was lost. Check your network and try again."
+
 
 def _room_label(room: str) -> str:
     emoji = ROOM_EMOJIS.get(room)
@@ -446,6 +456,7 @@ class ChatWindow:
         self.room_counts: dict[str, int] = {}
         self.room_list_items: list[tk.Label] = []
         self.room_art: dict[str, Image.Image | tk.PhotoImage] = {}
+        
         image_dir = Path(__file__).resolve().parent / "images"
         for room_name, filename in ROOM_IMAGE_FILES.items():
             path = image_dir / filename
@@ -823,11 +834,46 @@ class ChatWindow:
         threading.Thread(target=self._receive_loop, daemon=True).start()
         self.connect()                           # sends the login
 
+    def _notice_dialog(self, *, title: str, heading: str, message: str) -> None:
+        """single-button message box"""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(title)
+        dialog.configure(bg=CARD)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        card = RoundedFrame(dialog, fill=CARD, outline=CARD, bg=CARD,
+                            radius=18, pad=(24, 20), width=390, height=220)
+        card.pack(fill="both", expand=True)
+
+        tk.Label(card.inner, text=heading, bg=self.card, fg=ACCENT,
+                 font=(FONT, 15, "bold"), justify="center",
+                 anchor="center").pack(fill="x", pady=(30, 0))
+        tk.Label(card.inner, text=message, bg=self.card, fg=MUTED,
+                 font=(FONT, 10), wraplength=330, justify="center",
+                 anchor="center").pack(fill="x", pady=(8, 14))
+
+        RoundedButton(card.inner, text="OK", command=dialog.destroy, bg=self.card,
+                      kind="green", width=120, height=38).pack(pady=(10, 0))
+
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        dialog.bind("<Return>", lambda event: dialog.destroy())
+        dialog.protocol("WM_DELETE_WINDOW", dialog.destroy)
+
+        # Centre the dialog over the main window
+        dialog.update_idletasks()
+        x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog.winfo_width()) // 2
+        y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog.winfo_height()) // 2
+        dialog.geometry(f"+{x}+{y}")
+
     def _on_connect_failed(self, text: str) -> None:
         self.connecting = False
         self.connect_button.configure(state="normal", text="Connect")
         self.status.set("Could not connect.")
-        messagebox.showerror("Connection failed", text)
+        self._notice_dialog(title="Connection failed",
+                            heading="Couldn't connect",
+                            message=text)
 
     def _receive_loop(self) -> None:
         reader = self.reader
@@ -837,15 +883,16 @@ class ChatWindow:
                 if reader is not self.reader:
                     return
                 if message is None:
-                    self.events.put(("disconnected", "The server closed the connection."))
+                    self.events.put(("disconnected", "The server closed the connection.It may have shut down, "
+                                     "or dropped you for being inactive."))
                     return
                 if message.get("type") == "ping":
                     self._send({"type": "pong"})
                     continue
                 self.events.put(("message", message))
         except (OSError, ProtocolError) as error:
-            if reader is self.reader:                   # only report the current connection
-                self.events.put(("disconnected", str(error)))
+            if reader is self.reader:
+                self.events.put(("disconnected", describe_disconnect(error)))
         finally:
             if reader is not None:
                 reader.close()
@@ -860,7 +907,7 @@ class ChatWindow:
                 sock.sendall(frame)
             return True
         except (OSError, ProtocolError) as error:
-            self.events.put(("disconnected", str(error)))
+            self.events.put(("disconnected", describe_disconnect(error)))
             return False
 
     def _process_events(self) -> None:
@@ -1125,7 +1172,7 @@ class ChatWindow:
         self._update_users([])
         self._set_room_header(None)
         self.room_desc.set("")
-        self.status.set(f"Disconnected: {reason}")
+        self.status.set(f"Disconnected: {reason}" if reason else "Disconnected.")
         self._show_screen("connect")
 
     def close(self) -> None:

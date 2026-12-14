@@ -69,7 +69,15 @@ class Room:
     def usernames(self) -> list[str]:
         return sorted((c.username for c in self.members), key=str.casefold)
 
-
+def lan_address() -> str:
+    """Return the server's LAN IP. No packets are sent; the UDP connect only picks a route."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    
 class Client:
     def __init__(self, sock: socket.socket, addr: Any) -> None:
         self.sock = sock
@@ -182,7 +190,7 @@ class ChatServer:
         """Tell every client we are stopping, let the message flush, then disconnect."""
         with self.lock:
             clients = list(self.clients)
-        notice = error_frame("shutdown", "Server is shutting down")
+        notice = error_frame("shutdown", "The server was stopped. Try reconnecting in a moment.")
         for client in clients:
             client.send(notice)
             try:
@@ -457,6 +465,8 @@ def main() -> None:
                         datefmt="%H:%M:%S")
     try:
         server = ChatServer(args.host, args.port)
+        shown_host = lan_address() if args.host == "0.0.0.0" else args.host
+        log.info("Clients connect to %s:%d", shown_host, server.port)
     except OSError as error:
         log.error("Cannot start server on %s:%d: %s", args.host, args.port, error)
         sys.exit(1)
