@@ -1079,53 +1079,55 @@ class ChatWindow:
             self.sock = None
         self.root.destroy()
 
-def show_splash():
-    splash = tk.Toplevel()
+def show_splashscreen(root, ms=2000):
+    path = Path(__file__).parent / "images" / "IsKonnect.png"
+
+    if Image is None or not path.exists():
+        return
+
+    img = Image.open(path).convert("RGBA").resize((250, 250))
+    photo = ImageTk.PhotoImage(img)
+
+    splash = tk.Toplevel(root)
     splash.overrideredirect(True)
 
-    # Load and resize image
-    img = Image.open("images/IsKonnect.png")
-    img = img.resize((200, 200), Image.LANCZOS)
-    splash_img = ImageTk.PhotoImage(img)
+    bg = "#010101"
+    splash.configure(bg=bg)
+    splash.wm_attributes("-transparentcolor", bg)
 
-    # Create a label with a background color that matches the transparent area
-    label = tk.Label(splash, image=splash_img, bg="white")
-    label.image = splash_img
+    label = tk.Label(splash, image=photo, bg=bg, bd=0)
+    label.image = photo
     label.pack()
 
-    # Make white fully transparent
-    splash.wm_attributes("-transparentcolor", "white")
+    x = (splash.winfo_screenwidth() - img.width) // 2
+    y = (splash.winfo_screenheight() - img.height) // 2
 
-    # Center splash
-    w, h = 200, 200
-    sw = splash.winfo_screenwidth()
-    sh = splash.winfo_screenheight()
-    splash.geometry(f"{w}x{h}+{(sw-w)//2}+{(sh-h)//2}")
+    splash.geometry(f"{img.width}x{img.height}+{x}+{y}")
+    splash.after(ms, splash.destroy)
 
-    splash.after(2000, splash.destroy)
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description="IsKonnect graphical chat client")
+def main():
+    parser = argparse.ArgumentParser(description="IsKonnect chat client")
     parser.add_argument("host", nargs="?", default="127.0.0.1")
     parser.add_argument("port", nargs="?", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
 
     root = tk.Tk()
-    root.withdraw()  # hide main window at startup
+    root.withdraw()
 
-    show_splash()
+    image_path = Path(__file__).parent / "images" / "IsKonnect.png"
 
-    # Show main window after splash closes
-    root.after(2000, root.deiconify)
+    show_splashscreen(root)
 
-    # Set main window icon
-    icon_img = Image.open("images/IsKonnect.png")
-    icon_img = icon_img.resize((64, 64), Image.LANCZOS)
-    icon = ImageTk.PhotoImage(icon_img)
-    root.iconphoto(True, icon)
+    if Image is not None and image_path.exists():
+        icon = ImageTk.PhotoImage(Image.open(image_path).resize((64, 64)))
+        root.iconphoto(True, icon)
+        root.icon = icon
+
     ChatWindow(root, args.host, args.port)
-    root.mainloop()
 
+    root.after(2000, root.deiconify)
+    root.mainloop()
 
 if __name__ == "__main__":
     main()
