@@ -1,1 +1,2 @@
+# library for image processing
 Pillow>=9.1.0

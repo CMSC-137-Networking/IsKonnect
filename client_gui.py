@@ -1079,6 +1079,31 @@ class ChatWindow:
             self.sock = None
         self.root.destroy()
 
+def show_splash():
+    splash = tk.Toplevel()
+    splash.overrideredirect(True)
+
+    # Load and resize image
+    img = Image.open("images/IsKonnect.png")
+    img = img.resize((200, 200), Image.LANCZOS)
+    splash_img = ImageTk.PhotoImage(img)
+
+    # Create a label with a background color that matches the transparent area
+    label = tk.Label(splash, image=splash_img, bg="white")
+    label.image = splash_img
+    label.pack()
+
+    # Make white fully transparent
+    splash.wm_attributes("-transparentcolor", "white")
+
+    # Center splash
+    w, h = 200, 200
+    sw = splash.winfo_screenwidth()
+    sh = splash.winfo_screenheight()
+    splash.geometry(f"{w}x{h}+{(sw-w)//2}+{(sh-h)//2}")
+
+    splash.after(2000, splash.destroy)
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="IsKonnect graphical chat client")
     parser.add_argument("host", nargs="?", default="127.0.0.1")
@@ -1086,6 +1111,18 @@ def main() -> None:
     args = parser.parse_args()
 
     root = tk.Tk()
+    root.withdraw()  # hide main window at startup
+
+    show_splash()
+
+    # Show main window after splash closes
+    root.after(2000, root.deiconify)
+
+    # Set main window icon
+    icon_img = Image.open("images/IsKonnect.png")
+    icon_img = icon_img.resize((64, 64), Image.LANCZOS)
+    icon = ImageTk.PhotoImage(icon_img)
+    root.iconphoto(True, icon)
     ChatWindow(root, args.host, args.port)
     root.mainloop()
 
