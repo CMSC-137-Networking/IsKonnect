@@ -59,6 +59,25 @@ class UsernameValidationTests(unittest.TestCase):
         client._invalid_username_dialog.assert_called_once_with()
 
 
+class ConnectionActionTests(unittest.TestCase):
+    def test_connect_starts_connection(self):
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
+        client.username = SimpleNamespace(get=Mock(return_value="alice"))
+        client.connected = False
+        client.connecting = False
+        client.host = SimpleNamespace(get=Mock(return_value="127.0.0.1"))
+        client.port = SimpleNamespace(get=Mock(return_value="5050"))
+        client.connect_button = SimpleNamespace(configure=Mock())
+        client.status = SimpleNamespace(set=Mock())
+        client.conn = SimpleNamespace(open=Mock())
+
+        client.connect()
+
+        client.conn.open.assert_called_once_with("127.0.0.1", 5050)
+        client.connect_button.configure.assert_called_once_with(state="disabled")
+        client.status.set.assert_called_once_with("Connecting to 127.0.0.1:5050...")
+
+
 # Tests that the room labels include the right emoji.
 class RoomLabelTests(unittest.TestCase):
     def test_room_labels_include_emojis(self):

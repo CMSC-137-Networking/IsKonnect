@@ -1,1 +1,1 @@
-"""Tkinter client for IsKonnect."""
+# Tkinter client for IsKonnect.

@@ -1,1 +1,1 @@
-"""Client side of IsKonnect."""
+# Client side of IsKonnect.

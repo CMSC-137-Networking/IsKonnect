@@ -1,1 +1,1 @@
-"""Text-only client that runs in a terminal."""
+# Text-only client that runs in a terminal.

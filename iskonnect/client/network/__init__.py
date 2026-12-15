@@ -1,1 +1,1 @@
-"""TCP networking for the client (no user interface code)."""
+# TCP networking for the client (no user interface code).
