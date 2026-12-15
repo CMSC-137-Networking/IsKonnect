@@ -1,7 +1,5 @@
-"""Server side of IsKonnect."""
+"""Expose ChatServer through the iskonnect.server package."""
 
-# Importing ChatServer here lets other code write 'from iskonnect.server import ChatServer'.
 from .core import ChatServer
 
-# __all__ lists the names that 'from iskonnect.server import *' should provide.
 __all__ = ["ChatServer"]
