@@ -1,8 +1,8 @@
 """Start the graphical client."""
 
-# Import the GUI's main() function from the package.
+# load client's gui entry point.
 from iskonnect.client.gui.__main__ import main
 
-# Start the GUI when this file is run directly.
+# open client w GUI when run directly.
 if __name__ == "__main__":
     main()

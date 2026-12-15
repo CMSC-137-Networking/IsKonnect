@@ -1,25 +1,20 @@
-"""Heartbeat, shutdown notice, duplicate names and abrupt disconnects."""
-# test_features.py
-# Tests for the heartbeat, shutdown notice, duplicate names and abrupt disconnects.
+"""Tests for heartbeats, shutdown notices, usernames, and disconnects."""
 # run with:  python -m unittest -v
-# Standard library: threading (background threads), time (timing waits), unittest (tests),
-# patch (temporary setting changes).
 
 from __future__ import annotations
 
 import threading
-# The server class under test.
 import time
-# Peer: a small test client, imported from test_server.py so it does not need repeating here.
 import unittest
 from unittest.mock import patch
 
 from iskonnect.server import ChatServer
+# Reuse the test client from test_server.py.
 from test_server import Peer
 
 
 def wait_for(peer: Peer, kind: str, timeout: float = 3.0) -> dict:
-    """Read messages until one of the wanted type arrives."""
+    """Wait for a message of the requested type, or fail when the time runs out."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         msg = peer.recv(0.2)
@@ -31,7 +26,7 @@ def wait_for(peer: Peer, kind: str, timeout: float = 3.0) -> dict:
 
 
 def wait_for_eof(peer: Peer, timeout: float = 4.0) -> bool:
-    """Drain the socket until the server closes it."""
+    """Wait for the server to close the client's connection."""
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         if peer.recv(0.2) == "EOF":
@@ -62,6 +57,7 @@ class FeatureTest(unittest.TestCase):
             p.stop()
 
     def fast_heartbeat(self, interval: float = 0.2, idle: float = 0.8) -> None:
+        # Short intervals keep heartbeat tests quick.
         for name, value in (("PING_INTERVAL", interval), ("IDLE_TIMEOUT", idle)):
             p = patch(f"iskonnect.server.config.{name}", value)
             p.start()
@@ -77,6 +73,7 @@ class FeatureTest(unittest.TestCase):
         return p
 
     def answer_pings(self, peer: Peer) -> None:
+        # Reply in the background so the test can check that this client stays connected.
         def loop() -> None:
             while not self.stop.is_set():
                 try:
@@ -93,14 +90,14 @@ class FeatureTest(unittest.TestCase):
         with self.server.lock:
             return set(self.server.users)
 
-    # ---------------------------------------------------------------- heartbeat
+    # Heartbeat and timeout behavior
 
     def test_silent_client_is_dropped_and_responsive_one_kept(self):
         self.fast_heartbeat()
         self.start_server()
         ana = self.peer("ana", "Gaming Hub")
         self.answer_pings(ana)
-        ghost = self.peer("ghost1", "Gaming Hub")      # never answers pings
+        ghost = self.peer("ghost1", "Gaming Hub")
         self.assertTrue(wait_for_eof(ghost), "silent client was never disconnected")
         time.sleep(0.3)
         self.assertEqual(self.online(), {"ana"})
@@ -121,7 +118,7 @@ class FeatureTest(unittest.TestCase):
         ana = self.peer("ana", "Gaming Hub")
         self.answer_pings(ana)
         self.peer("ghost1", "Gaming Hub")
-        # ana's background thread is reading, so check the server's own state instead
+        # The ping-reply thread reads Ana's messages, so check the server state directly.
         end = time.monotonic() + 4
         while time.monotonic() < end and "ghost1" in self.online():
             time.sleep(0.1)
@@ -133,7 +130,8 @@ class FeatureTest(unittest.TestCase):
     def test_any_activity_counts_as_alive(self):
         self.fast_heartbeat()
         self.start_server()
-        busy = self.peer("busy1")                      # never sends pong, but stays active
+        # Regular requests count as activity, even without pong replies.
+        busy = self.peer("busy1")
         end = time.monotonic() + 1.8
         while time.monotonic() < end:
             busy.send(type="rooms")
@@ -145,7 +143,8 @@ class FeatureTest(unittest.TestCase):
         p = self.peer("ana")
         p.send(type="pong")
         p.send(type="rooms")
-        self.assertEqual(p.recv_message()["type"], "rooms")   # no error in between
+        # The pong should be ignored, leaving the rooms reply as the next message.
+        self.assertEqual(p.recv_message()["type"], "rooms")
 
     def test_clients_receive_pings(self):
         self.fast_heartbeat(idle=5.0)
@@ -153,7 +152,7 @@ class FeatureTest(unittest.TestCase):
         p = self.peer("ana")
         self.assertEqual(wait_for(p, "ping")["type"], "ping")
 
-    # --------------------------------------------------------------- shutdown
+    # Shutdown behavior
 
     def test_shutdown_notice_is_sent_before_closing(self):
         self.start_server()
@@ -163,7 +162,7 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(notice["code"], "shutdown")
         self.assertTrue(wait_for_eof(p))
 
-    # ------------------------------------------------------- names & disconnects
+    # Username and disconnect behavior
 
     def test_usernames_differing_only_in_case_are_duplicates(self):
         self.start_server()
@@ -179,7 +178,8 @@ class FeatureTest(unittest.TestCase):
         ana = self.peer("ana", "Gaming Hub")
         ben = self.peer("ben", "Gaming Hub")
         wait_for(ana, "user_joined")
-        ben.sock.close()                               # no quit message, just gone
+        # Closing the socket directly simulates a disconnect without a quit message.
+        ben.sock.close()
         left = wait_for(ana, "user_left")
         self.assertEqual(left["username"], "ben")
         self.assertEqual(left["users"], ["ana"])
@@ -195,14 +195,14 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(wait_for(ben, "joined")["room"], "Music Lounge")
 
     def test_chat_while_being_dropped_does_not_crash(self):
-        """The room can vanish between the first check and taking the lock."""
+        """A room disappearing during a chat should return an error, not crash."""
         self.start_server()
         ana = self.peer("ana", "Gaming Hub")
         with self.server.lock:
             client = self.server.users["ana"]
-        # runs between the unlocked check and the lock, like a heartbeat drop would
+        # Simulate the client leaving just before the chat handler gets the lock.
         client.allow_chat = lambda: (setattr(client, "room", None), True)[1]
-        self.server._on_chat(client, {"text": "hi"})        # must not raise
+        self.server._on_chat(client, {"text": "hi"})
         error = wait_for(ana, "error")
         self.assertEqual(error["code"], "not_in_room")
 
