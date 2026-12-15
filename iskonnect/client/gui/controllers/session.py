@@ -2,14 +2,58 @@
 
 from __future__ import annotations
 
+import tkinter as tk
+
 # messagebox shows the small pop-up windows for errors and warnings.
-from tkinter import messagebox
+from tkinter import StringVar, messagebox
+from typing import Protocol
 
 # USERNAME_PATTERN is the same username rule the server checks.
 from ....protocol import USERNAME_PATTERN
+from ..components.widgets import RoundedButton
+from ...network.connection import Connection
 
 
-class SessionMixin:
+class _SessionHost(Protocol):
+    host: StringVar
+    port: StringVar
+    username: StringVar
+    status: StringVar
+    room_desc: StringVar
+    conn: Connection
+    connect_button: RoundedButton
+    host_entry: tk.Entry
+    port_entry: tk.Entry
+    username_entry: tk.Entry
+    connected: bool
+    connecting: bool
+    logged_in: bool
+    current_room: str | None
+    shutdown_reason: str
+
+    def _invalid_username_dialog(self) -> None:
+        raise NotImplementedError
+
+    def _notice_dialog(self, *, title: str, heading: str, message: str) -> None:
+        raise NotImplementedError
+
+    def _highlight_current_room(self) -> None:
+        raise NotImplementedError
+
+    def _set_chat_enabled(self, enabled: bool) -> None:
+        raise NotImplementedError
+
+    def _update_users(self, users: list[str]) -> None:
+        raise NotImplementedError
+
+    def _set_room_header(self, room: str | None) -> None:
+        raise NotImplementedError
+
+    def _show_screen(self, name: str) -> None:
+        raise NotImplementedError
+
+
+class SessionMixin(_SessionHost):
     # 'Session' means the connection to the server and what happens while it is open.
     """Opening, using and closing the server connection. Mixed into ChatWindow."""
 
@@ -20,10 +64,8 @@ class SessionMixin:
         name = self.username.get().strip()
         # Same rule as the server: 3 to 16 letters, digits, '_', '.' or '-'.
         if not USERNAME_PATTERN.fullmatch(name):
-            # Warn the user in a pop-up. The client checks first to save a round trip to the server.
-            messagebox.showwarning(
-                "Invalid username",
-                "Username must be 3-16 characters: letters, numbers, _ . -")
+            # Show the themed guidance dialog before trying to connect.
+            self._invalid_username_dialog()
             # Return None to tell the caller 'do not continue'.
             return None
         return name

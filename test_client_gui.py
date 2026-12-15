@@ -62,7 +62,7 @@ class RoomSwitchTests(unittest.TestCase):
 
     # Cancelling the confirmation should not send a leave request.
     def test_cancel_leave_room_does_not_send_leave(self):
-        client = ChatWindow.__new__(ChatWindow)
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
         client.current_room = "Gaming Hub"
         client._confirm_dialog = Mock(return_value=False)
         client._send = Mock(return_value=True)
