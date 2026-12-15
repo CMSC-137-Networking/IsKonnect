@@ -1,7 +1,5 @@
 '''
-Minimal terminal client for testing the server before the GUI exists.
-The GUI can reuse the same pattern: one socket, a background thread that
-calls read_frame() in a loop, and encode_frame() to send.
+IsKonnect terminal client. A background thread receives messages while you type.
 
 usage: python client_cli.py [host] [port]
 commands: /join <number or room name>   /leave   /rooms   /quit   (anything else = chat)
