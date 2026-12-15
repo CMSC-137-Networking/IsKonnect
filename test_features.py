@@ -1,15 +1,20 @@
+"""Heartbeat, shutdown notice, duplicate names and abrupt disconnects."""
 # test_features.py
 # Tests for the heartbeat, shutdown notice, duplicate names and abrupt disconnects.
 # run with:  python -m unittest -v
+# Standard library: threading (background threads), time (timing waits), unittest (tests),
+# patch (temporary setting changes).
 
 from __future__ import annotations
 
 import threading
+# The server class under test.
 import time
+# Peer: a small test client, imported from test_server.py so it does not need repeating here.
 import unittest
 from unittest.mock import patch
 
-from server import ChatServer
+from iskonnect.server import ChatServer
 from test_server import Peer
 
 
@@ -58,7 +63,7 @@ class FeatureTest(unittest.TestCase):
 
     def fast_heartbeat(self, interval: float = 0.2, idle: float = 0.8) -> None:
         for name, value in (("PING_INTERVAL", interval), ("IDLE_TIMEOUT", idle)):
-            p = patch(f"server.{name}", value)
+            p = patch(f"iskonnect.server.config.{name}", value)
             p.start()
             self.patches.append(p)
 
@@ -188,18 +193,6 @@ class FeatureTest(unittest.TestCase):
         left = wait_for(ana, "user_left")
         self.assertEqual(left["username"], "ben")
         self.assertEqual(wait_for(ben, "joined")["room"], "Music Lounge")
-
-    def test_chat_while_being_dropped_does_not_crash(self):
-        """The room can vanish between the first check and taking the lock."""
-        self.start_server()
-        ana = self.peer("ana", "Gaming Hub")
-        with self.server.lock:
-            client = self.server.users["ana"]
-        # runs between the unlocked check and the lock, like a heartbeat drop would
-        client.allow_chat = lambda: (setattr(client, "room", None), True)[1]
-        self.server._on_chat(client, {"text": "hi"})        # must not raise
-        error = wait_for(ana, "error")
-        self.assertEqual(error["code"], "not_in_room")
 
     def test_chat_while_being_dropped_does_not_crash(self):
         """The room can vanish between the first check and taking the lock."""

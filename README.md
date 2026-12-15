@@ -57,19 +57,23 @@ The project allows users to join hobby-based chat rooms and communicate in real 
 
 ```text
 IsKonnect137/
-├── protocol.py
-├── server.py
-├── client_gui.py
-├── client_cli.py
-├── test_server.py
-├── test_features.py
-├── test_client_gui.py
+├── server.py, client_gui.py, client_cli.py   launchers
+├── iskonnect/
+│   ├── protocol.py          message framing shared by both sides
+│   ├── server/              core (design notes), handlers, broadcast, session, room
+│   └── client/
+│       ├── network/         connection
+│       ├── terminal/        cli
+│       └── gui/             app, __main__
+│           ├── screens/     layout and the three screens
+│           ├── components/  widgets, chat view, dialogs, artwork, splash
+│           ├── controllers/ session, events, actions, presence
+│           └── resources/   theme, paths, helpers, pillow
+├── test_*.py
 ├── requirements.txt
 └── images/
-    ├── gaming.png
-    ├── music.png
-    ├── book.png
-    ├── IsKonnect.png
+    ├── gaming.png, music.png, book.png
+    └── IsKonnect.png
 ```
 
 ---
@@ -327,7 +331,7 @@ When the server is stopped using `Ctrl + C`:
 
 ## Configuration
 
-The following settings can be changed in `server.py`:
+The following settings can be changed in `iskonnect/server/config.py`:
 
 | Constant | Default | Description |
 |-----------|-----------|-------------|
@@ -339,7 +343,7 @@ The following settings can be changed in `server.py`:
 | `IDLE_TIMEOUT` | 60 s | Silent client timeout |
 | `RATE_MAX / RATE_WINDOW` | 10 / 5 s | Chat rate limit |
 
-Shared settings in `protocol.py` include:
+Shared settings in `iskonnect/protocol.py` include:
 
 - `DEFAULT_PORT`
 - `ROOMS`
@@ -347,7 +351,7 @@ Shared settings in `protocol.py` include:
 - `MAX_TEXT_CHARS`
 - `MAX_FRAME_BYTES`
 
-Additional rooms can be added by updating the room configuration in both `protocol.py` and `client_gui.py`.
+Additional rooms can be added by updating the room configuration in both `iskonnect/protocol.py` and `iskonnect/client/gui/resources/theme.py`.
 
 ---
 
