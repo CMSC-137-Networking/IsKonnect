@@ -189,6 +189,29 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(left["username"], "ben")
         self.assertEqual(wait_for(ben, "joined")["room"], "Music Lounge")
 
+    def test_chat_while_being_dropped_does_not_crash(self):
+        """The room can vanish between the first check and taking the lock."""
+        self.start_server()
+        ana = self.peer("ana", "Gaming Hub")
+        with self.server.lock:
+            client = self.server.users["ana"]
+        # runs between the unlocked check and the lock, like a heartbeat drop would
+        client.allow_chat = lambda: (setattr(client, "room", None), True)[1]
+        self.server._on_chat(client, {"text": "hi"})        # must not raise
+        error = wait_for(ana, "error")
+        self.assertEqual(error["code"], "not_in_room")
+
+    def test_chat_while_being_dropped_does_not_crash(self):
+        """The room can vanish between the first check and taking the lock."""
+        self.start_server()
+        ana = self.peer("ana", "Gaming Hub")
+        with self.server.lock:
+            client = self.server.users["ana"]
+        # runs between the unlocked check and the lock, like a heartbeat drop would
+        client.allow_chat = lambda: (setattr(client, "room", None), True)[1]
+        self.server._on_chat(client, {"text": "hi"})        # must not raise
+        error = wait_for(ana, "error")
+        self.assertEqual(error["code"], "not_in_room")
 
 if __name__ == "__main__":
     unittest.main()
