@@ -69,7 +69,6 @@ IsKonnect137/
 │           ├── components/  widgets, chat view, dialogs, artwork, splash
 │           ├── controllers/ session, events, actions, presence
 │           └── resources/   theme, paths, helpers, pillow
-├── test_*.py
 ├── requirements.txt
 └── images/
     ├── gaming.png, music.png, book.png
@@ -158,7 +157,7 @@ You can open multiple clients, each in a separate terminal window.
 
 ### Running the Terminal Client
 
-A small terminal-based client is included for testing.
+Run the terminal client with:
 
 ```bash
 python client_cli.py [host] [port]
@@ -352,33 +351,6 @@ Shared settings in `iskonnect/protocol.py` include:
 - `MAX_FRAME_BYTES`
 
 Additional rooms can be added by updating the room configuration in both `iskonnect/protocol.py` and `iskonnect/client/gui/resources/theme.py`.
-
----
-
-## Testing
-
-Run all tests using:
-
-```bash
-python -m unittest -v
-```
-
-The test suite starts a real server on an available port and verifies:
-
-- Username validation
-- Duplicate username detection
-- Room isolation
-- Message history
-- Presence updates
-- Message framing
-- Malformed and oversized frame handling
-- Rate limiting
-- Heartbeat handling
-- Shutdown notifications
-- Concurrent client connections
-- Race condition handling
-
-> `test_client_gui.py` requires Tkinter.
 
 ---
 
