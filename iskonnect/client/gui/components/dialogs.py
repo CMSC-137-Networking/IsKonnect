@@ -5,17 +5,91 @@ from __future__ import annotations
 
 # tkinter, for the pop-up windows and labels.
 import tkinter as tk
+from typing import Protocol
 
 # Theme colours and fonts used by the dialogs.
-from ..resources.theme import ACCENT, CARD, FONT, MUTED, TEXT
+from ..resources.theme import (
+    ACCENT,
+    ACCENT_TEXT,
+    BORDER,
+    CARD,
+    FONT,
+    MUTED,
+    TEXT,
+)
 # Rounded button and card-shaped frame, defined in widgets.py.
 from .widgets import RoundedButton, RoundedFrame
 
 
+INVALID_USERNAME_TITLE = "Invalid username"
+INVALID_USERNAME_SUBTITLE = "Choose a name to continue."
+INVALID_USERNAME_GUIDANCE = "Use 3-16 characters: letters, numbers, _, . or -."
+INVALID_USERNAME_DISMISS_TEXT = "OK"
+
+
+class _DialogHost(Protocol):
+    root: tk.Tk
+    bg: str
+    card: str
+    username_entry: tk.Entry
+
+
 # A 'dialog' is a pop-up window that asks a question or shows a message. This mixin
 # builds those pop-ups for ChatWindow.
-class DialogsMixin:
+class DialogsMixin(_DialogHost):
     """Mixed into ChatWindow."""
+
+    def _invalid_username_dialog(self) -> None:
+        """Explain the username rules and return focus to the username field."""
+        dialog = tk.Toplevel(self.root)
+        dialog.title(INVALID_USERNAME_TITLE)
+        dialog.configure(bg=self.bg)
+        dialog.resizable(False, False)
+        dialog.transient(self.root)
+        dialog.grab_set()
+
+        card = RoundedFrame(dialog, fill=self.card, outline=ACCENT, bg=self.bg,
+                            radius=18, pad=(22, 18), width=380, height=205)
+        card.pack(fill="both", expand=True)
+        content = card.inner
+
+        header = tk.Frame(content, bg=self.card)
+        header.pack(fill="x")
+        icon = tk.Canvas(header, width=36, height=36, bg=self.card,
+                         highlightthickness=0, bd=0)
+        icon.create_oval(2, 2, 34, 34, fill=ACCENT, outline="")
+        icon.create_text(18, 18, text="!", fill=ACCENT_TEXT,
+                         font=(FONT, 16, "bold"))
+        icon.pack(side="left")
+
+        title_block = tk.Frame(header, bg=self.card)
+        title_block.pack(side="left", padx=(12, 0))
+        tk.Label(title_block, text=INVALID_USERNAME_TITLE,
+                 bg=self.card, fg=TEXT, font=(FONT, 13, "bold"),
+                 anchor="w").pack(anchor="w")
+        tk.Label(title_block, text=INVALID_USERNAME_SUBTITLE,
+                 bg=self.card, fg=MUTED, font=(FONT, 9),
+                 anchor="w").pack(anchor="w", pady=(3, 0))
+
+        tk.Frame(content, bg=BORDER, height=1).pack(fill="x", pady=(12, 10))
+        tk.Label(content,
+                 text=INVALID_USERNAME_GUIDANCE,
+                 bg=self.card, fg=MUTED, font=(FONT, 9), anchor="w",
+                 justify="left", wraplength=310).pack(fill="x", pady=(0, 12))
+
+        def close() -> None:
+            dialog.destroy()
+            self.username_entry.focus_set()
+            self.username_entry.selection_range(0, tk.END)
+
+        button = RoundedButton(content, text=INVALID_USERNAME_DISMISS_TEXT, command=close,
+                               bg=self.card, kind="green", width=90, height=34)
+        button.pack(anchor="e")
+        dialog.bind("<Escape>", lambda event: close())
+        dialog.bind("<Return>", lambda event: close())
+        dialog.protocol("WM_DELETE_WINDOW", close)
+        self._center_dialog(dialog)
+        button.focus_set()
 
     # Build the parts that every dialog shares: window, card, heading and message text.
     def _new_dialog(self, title: str, heading: str, message: str,

@@ -40,7 +40,7 @@ def show_splashscreen(root, ms=2000):
     # Put the image inside a label, which is the widget that shows pictures.
     label = tk.Label(splash, image=photo, bg=bg, bd=0)
     # Keep a reference to the photo. Tk deletes images that nothing points to any more.
-    label.image = photo
+    setattr(label, "image", photo)
     # pack() places the label inside the window.
     label.pack()
 
@@ -64,6 +64,6 @@ def set_window_icon(root: tk.Tk) -> None:
     # Resize the logo to a 64 x 64 icon.
     icon = ImageTk.PhotoImage(Image.open(LOGO_PATH).resize((64, 64)))
     # Tell Tk to use the picture as this window's icon.
-    root.iconphoto(True, icon)
+    root.tk.call("wm", "iconphoto", str(root), "-default", icon)
     # Keep a reference so the icon image is not removed from memory.
-    root.icon = icon
+    setattr(root, "icon", icon)

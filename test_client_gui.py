@@ -5,10 +5,11 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from typing import Any, cast
 # SimpleNamespace is a tiny object we can give attributes to, used as a stand-in for widgets.
 from types import SimpleNamespace
 # Mock records how it was called; patch temporarily replaces a real function with a Mock.
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 # The window class we are testing. It is imported, but no window is actually opened here.
 from iskonnect.client.gui.app import ChatWindow
@@ -47,6 +48,17 @@ class UserColorTests(unittest.TestCase):
         self.assertEqual(user_color("alice", set()), user_color("alice", set()))
 
 
+# Tests that username validation uses the themed guidance dialog.
+class UsernameValidationTests(unittest.TestCase):
+    def test_invalid_username_shows_guidance_without_continuing(self):
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
+        client.username = SimpleNamespace(get=Mock(return_value="bad name"))
+        client._invalid_username_dialog = Mock()
+
+        self.assertIsNone(client._valid_username())
+        client._invalid_username_dialog.assert_called_once_with()
+
+
 # Tests that the room labels include the right emoji.
 class RoomLabelTests(unittest.TestCase):
     def test_room_labels_include_emojis(self):
@@ -62,7 +74,7 @@ class RoomSwitchTests(unittest.TestCase):
     # Joining a room should not ask for confirmation.
     def test_switching_rooms_sends_join_without_confirmation(self, askyesno):
         # Create a ChatWindow without calling its __init__, so no real window or socket is made.
-        client = ChatWindow.__new__(ChatWindow)
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
         # Pretend the user is logged in and is currently in the Gaming room.
         client.logged_in = True
         # The status line is replaced by a Mock so we can check what it was set to.
@@ -84,7 +96,7 @@ class RoomSwitchTests(unittest.TestCase):
 
     # Tests that cancelling the leave-room confirmation does nothing.
     def test_cancel_leave_room_does_not_send_leave(self):
-        client = ChatWindow.__new__(ChatWindow)
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
         client.current_room = "Gaming Hub"
         # Pretend the user clicked Cancel in the confirmation pop-up.
         client._confirm_dialog = Mock(return_value=False)
@@ -101,7 +113,7 @@ class RoomSwitchTests(unittest.TestCase):
     # Tests that confirming the leave-room action returns the user to the room list.
     def test_confirm_leave_room_returns_to_room_selection(self):
         # A ChatWindow object without the real __init__ (no window is opened).
-        client = ChatWindow.__new__(ChatWindow)
+        client = cast(Any, ChatWindow.__new__(ChatWindow))
         # The room the user is leaving.
         client.current_room = "Gaming Hub"
         # The username is needed by the chat screen code, so give it a stand-in.
@@ -127,8 +139,8 @@ class RoomSwitchTests(unittest.TestCase):
         # first 'leave', then a refresh of the room counts with 'rooms'.
         client._send.assert_has_calls([
             # 'unittest.mock.call' describes one expected call and its arguments.
-            unittest.mock.call({"type": "leave"}),
-            unittest.mock.call({"type": "rooms"}),
+            call({"type": "leave"}),
+            call({"type": "rooms"}),
         ])
         # Check the status line text, which includes the room's emoji (from room_label).
         client.status.set.assert_called_once_with(
