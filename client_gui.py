@@ -883,7 +883,7 @@ class ChatWindow:
                 if reader is not self.reader:
                     return
                 if message is None:
-                    self.events.put(("disconnected", "The server closed the connection.It may have shut down, "
+                    self.events.put(("disconnected", "The server closed the connection. It may have shut down, "
                                      "or dropped you for being inactive."))
                     return
                 if message.get("type") == "ping":
