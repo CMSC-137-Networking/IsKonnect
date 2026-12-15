@@ -190,7 +190,8 @@ class ChatServer:
         """Tell every client we are stopping, let the message flush, then disconnect."""
         with self.lock:
             clients = list(self.clients)
-        notice = error_frame("shutdown", "The server was stopped. Try reconnecting in a moment.")
+        notice = error_frame("shutdown",
+                             "The server was stopped. Try reconnecting in a moment.")
         for client in clients:
             client.send(notice)
             try:
@@ -394,10 +395,13 @@ class ChatServer:
             return
         with self.lock:
             room = client.room
+            if room is None:                      # already gone (for example dropped)
+                client.send(error_frame("not_in_room", "You are not in a room"))
+                return
             self._leave_room(client)
             self._broadcast_room_counts(exclude=client, exclude_rooms=(room,))
             client.send(encode_frame({"type": "rooms", "rooms": self._room_counts()}))
-
+            
     def _on_chat(self, client: Client, message: dict[str, Any]) -> None:
         if client.room is None:
             client.send(error_frame("not_in_room", "Join a room before chatting"))
@@ -419,6 +423,9 @@ class ChatServer:
             return
         with self.lock:
             room = client.room
+            if room is None:                      # dropped or left since the check above
+                client.send(error_frame("not_in_room", "Join a room before chatting"))
+                return
             chat = {"type": "chat", "room": room.name, "username": client.username,
                     "text": text, "ts": int(time.time())}
             room.history.append(encode_frame({**chat, "history": True}))
