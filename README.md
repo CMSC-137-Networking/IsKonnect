@@ -60,7 +60,7 @@ IsKonnect137/
 ├── server.py, client_gui.py, client_cli.py   launchers
 ├── iskonnect/
 │   ├── protocol.py          message framing shared by both sides
-│   ├── server/              core (design notes), handlers, broadcast, session, room
+│   ├── server/              core, handlers, broadcast, session, room, config, utils
 │   └── client/
 │       ├── network/         connection
 │       ├── terminal/        cli
@@ -126,7 +126,7 @@ Stop the server with:
 Ctrl + C
 ```
 
-Connected users receive a shutdown notification before being disconnected.
+The server queues a shutdown notice before closing client connections.
 
 ---
 
@@ -280,41 +280,35 @@ Invalid or oversized messages are rejected.
 
 ### Server Design
 
-The server uses a threaded design.
+#### Multithreading
 
-Each client has:
+Each connection has a reader thread for incoming requests and a writer thread for outgoing messages. This lets a client receive chat while its reader waits for input. Each outgoing queue holds up to 256 frames. If another frame arrives while the queue is full, the server disconnects that client to limit memory use.
 
-- One reader thread
-- One writer thread
+#### Thread Synchronization
 
-This prevents slow clients from blocking other users.
+One lock protects the set of connected clients, usernames, room membership, and history. For example, the server checks and reserves a username while holding the lock, so two simultaneous logins cannot both claim `Ana`. Writer threads send queued frames over TCP outside the lock.
 
-Other additional design decisions:
+#### Message Broadcasting
 
-- A single lock protects shared data
-- Socket sends never occur while holding the lock
-- Broadcast messages are encoded only once
-- Room history is sent together with the room snapshot when joining
-- The sender receives its own message back from the server
+The server adds the sender's username, current room, and timestamp to each accepted chat. It encodes the live message once and queues the same bytes for every member of that room, including the sender. This gives everyone the same message and avoids encoding it separately for each recipient.
 
-#### Heartbeat
+#### Message History
 
-- Heartbeat interval: 20 seconds
-- Idle timeout: 60 seconds
+Each room keeps its 50 most recent chats in a bounded `deque`. When it fills up, each new chat replaces the oldest one. On joining, the client receives the member list and history count, then the saved chats in order. The server queues these while holding the lock so live chats follow the history. Restarting the server clears the history.
 
-The server periodically sends heartbeat requests. Clients that stop responding are removed and their usernames become available again.
+#### Login Timeout and Heartbeat
 
-#### Login Timeout
+The server closes connections that have not logged in within 30 seconds to free up slots for new clients.
 
-Connections that do not log in within 30 seconds are automatically closed.
+Every 20 seconds, the server checks logged-in clients. It disconnects anyone silent for more than 60 seconds and sends a `ping` to the others. Clients automatically reply with `pong`. Any valid incoming frame counts as activity, so users can read quietly without typing. When a client disconnects, the server removes it from its room and releases its username.
 
-#### Shutdown Handling
+#### Rate Limiting
 
-When the server is stopped using `Ctrl + C`:
+Each client can send up to 10 chats in a sliding 5-second window. The server discards older timestamps before checking the limit. If 10 remain, it rejects the next chat with `rate_limited` and keeps the connection open.
 
-1. A shutdown notification is sent.
-2. Pending messages are flushed.
-3. Client connections are closed.
+#### Graceful Shutdown
+
+When you press `Ctrl + C`, the server stops accepting connections and queues a shutdown notice for each client. All writers share a 2-second deadline to send pending messages before the server closes the connections. This keeps a slow client from delaying shutdown indefinitely.
 
 ---
 
@@ -338,6 +332,7 @@ The following settings can be changed in `iskonnect/server/config.py`:
 | `HISTORY_LIMIT` | 50 | Messages stored per room |
 | `OUTBOX_SIZE` | 256 | Queue size before a client is dropped |
 | `LOGIN_TIMEOUT` | 30 s | Login timeout |
+| `FLUSH_TIMEOUT` | 2 s | Time allowed for pending writes during shutdown |
 | `PING_INTERVAL` | 20 s | Heartbeat interval |
 | `IDLE_TIMEOUT` | 60 s | Silent client timeout |
 | `RATE_MAX / RATE_WINDOW` | 10 / 5 s | Chat rate limit |
