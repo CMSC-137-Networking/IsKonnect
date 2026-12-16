@@ -50,3 +50,22 @@ This inventory covers the maintained Python source files under `iskonnect/client
 | `server/handlers.py` | Validates and handles client requests for login, room listing/join/leave, chat, and quitting. |
 | `server/broadcast.py` | Broadcasts room messages and membership updates, manages room departures, and sends updated room counts. |
 | `server/room.py` | Tracks a chat room’s members and bounded recent-message history. |
+
+
+## TCP Use
+IsKonnect uses TCP to create a reliable connection between a client and the server. TCP delivers an ordered stream of bytes, but it does not mark where one chat message ends and the next begins, so IsKonnect adds its own message framing.
+
+Connection and message flow
+The server listens on its configured host and port (defaults are 0.0.0.0:5050). The operating system handles the TCP connection handshake when a client connects. See server/core.py and server/__main__.py.
+
+The client connects in a background thread, so the GUI remains responsive. It uses a five-second connection timeout and enables TCP_NODELAY to reduce small-message delay. See client/network/connection.py.
+
+Messages are framed as JSON. The sender encodes a JSON object as UTF-8 and appends a newline. The receiver reads through that newline to recover one message. Frames are limited to 16 KiB. See protocol.py.
+
+The server handles each client concurrently. A reader receives and dispatches requests such as login, join, and chat; a separate writer sends queued responses. See server/core.py, server/handlers.py, and server/session.py.
+
+Room messages are broadcast by placing the encoded frame in each member’s outgoing queue. If a client’s queue fills because it cannot keep up, the server disconnects it rather than blocking other clients. See server/broadcast.py and server/session.py.
+
+The client processes network events on the UI thread. Its reader puts received messages into an event queue; the GUI polls that queue and updates Tkinter widgets safely. See client/network/connection.py and client/gui/controllers/events.py.
+
+The server also sends periodic pings; clients answer with pongs. If a logged-in client stays silent beyond the idle timeout, the server drops its connection. TCP provides reliable, ordered delivery, but the application protocol does not encrypt traffic.
