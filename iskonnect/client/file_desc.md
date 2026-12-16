@@ -69,3 +69,10 @@ Room messages are broadcast by placing the encoded frame in each member’s outg
 The client processes network events on the UI thread. Its reader puts received messages into an event queue; the GUI polls that queue and updates Tkinter widgets safely. See client/network/connection.py and client/gui/controllers/events.py.
 
 The server also sends periodic pings; clients answer with pongs. If a logged-in client stays silent beyond the idle timeout, the server drops its connection. TCP provides reliable, ordered delivery, but the application protocol does not encrypt traffic.
+
+## Queues
+There are two queues in this system:
+
+Server-side client outbox: Each connected client has a bounded queue for messages the server needs to send to it. Client.send() adds frames to the queue, and that client’s writer thread sends them over TCP in order. This lets broadcasts queue messages without waiting for each socket write. If a client is too slow and its queue fills, the server disconnects it rather than letting the queue grow indefinitely. See server/session.py and server/broadcast.py.
+
+Client GUI event queue: The client’s network thread puts received events there; the GUI thread drains them and updates the interface. This keeps Tkinter updates on its main thread. See client/network/connection.py and client/gui/controllers/events.py.
